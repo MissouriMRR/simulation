@@ -1,5 +1,5 @@
-"""The Vehicles tab and its link to the Run tab. These create real (hidden) Tk windows, so they only run when
-MRRSIM_GUI_TESTS=1 and are meant to be started on a hidden desktop (see test_run_tab.py)."""
+"""The Vehicles panel and its link to Run settings. These create real (hidden) Tk windows, so they only run when
+MRRSIM_GUI_TESTS=1 and are meant to be started on a hidden desktop (see window_fixture.py)."""
 import json
 import os
 import tempfile
@@ -73,10 +73,9 @@ class Tab(unittest.TestCase):
         return mock.patch.multiple(vehicle_tab.messagebox, showwarning=mock.DEFAULT, showerror=mock.DEFAULT, showinfo=mock.DEFAULT)
 
     # the window ------------------------------------------------------------------------------------
-    def test_the_run_tab_is_first_then_vehicles_then_the_simulator(self):
-        texts = [self.app.tabs.tab(i, "text") for i in range(self.app.tabs.index("end"))]
-        self.assertEqual(texts, ["Run", "Vehicles", "Simulator"])
-        self.assertEqual(self.app.tabs.index(self.app.tabs.select()), 0)
+    def test_vehicles_is_a_center_tab_between_the_simulator_and_run_settings(self):
+        self.assertEqual(self.app.dock.layout.areas["center"].panels, ["simulator", "vehicles", "run_settings"])
+        self.assertFalse(self.app.dock.is_showing("vehicles"))  # Run settings shows first
 
     def test_it_starts_on_the_provided_vehicle_read_only(self):
         d = self.tab.design
@@ -479,7 +478,7 @@ class Tab(unittest.TestCase):
         self.assertEqual(self.tab.design.name, "New name")
         self.assertEqual(self.tab.library.names(), ["New name"])
         self.assertEqual(self.tab.library.selected(), "New name")          # still the one used when running
-        self.assertEqual(self.app.run_tab.design_var.get(), "New name")
+        self.assertEqual(self.app.run_settings.design_var.get(), "New name")
 
     def test_renaming_to_a_name_that_exists_is_refused(self):
         self.duplicate("One")
@@ -503,7 +502,7 @@ class Tab(unittest.TestCase):
         self.assertFalse((self.vehicles / "Doomed.jsonc").exists())
         self.assertIsNone(self.tab.design)
         self.assertIsNone(self.tab.library.selected())
-        self.assertEqual(self.app.run_tab.design_var.get(), PROVIDED_CHOICE)
+        self.assertEqual(self.app.run_settings.design_var.get(), PROVIDED_CHOICE)
 
     def test_provided_vehicles_cannot_be_deleted_or_renamed(self):
         self.assertTrue(self.tab.design.provided)
@@ -512,47 +511,47 @@ class Tab(unittest.TestCase):
         ask.assert_not_called()
         self.assertEqual(len(self.tab.library.provided()), 1)
 
-    # the link to the Run tab -------------------------------------------------------------------------
-    def test_use_when_running_chooses_the_design_for_the_run_tab(self):
+    # the link to Run settings ---------------------------------------------------------------------------
+    def test_use_when_running_chooses_the_design_for_runs(self):
         self.duplicate("Racer")
         self.tab.use_for_runs()
         self.assertEqual(self.tab.library.selected(), "Racer")
-        self.assertEqual(self.app.run_tab.design_var.get(), "Racer")
-        self.assertIn("Racer", self.app.run_tab.design_combo.cget("values"))
+        self.assertEqual(self.app.run_settings.design_var.get(), "Racer")
+        self.assertIn("Racer", self.app.run_settings.design_combo.cget("values"))
         started = []
-        item = next(i for i, info in self.app.run_tab.infos.items() if info.name == "takeoff_land.py")
-        self.app.run_tab.tree.selection_set(item)
-        with mock.patch.object(self.app.run_tab, "_start", side_effect=started.append):
-            self.app.run_tab.run()
+        item = next(i for i, info in self.app.scripts.infos.items() if info.name == "takeoff_land.py")
+        self.app.scripts.tree.selection_set(item)
+        with mock.patch.object(self.app.controller, "_start", side_effect=started.append):
+            self.app.controller.run()
         command = started[0]
         self.assertEqual(command[command.index("--design") + 1], "Racer")
-        self.assertIn('of the design "Racer"', self.app.run_tab.output.contents())
+        self.assertIn('of the design "Racer"', self.app.console.output.contents())
 
     def test_without_a_chosen_design_the_run_command_has_no_design_flag(self):
         started = []
-        item = next(i for i, info in self.app.run_tab.infos.items() if info.name == "takeoff_land.py")
-        self.app.run_tab.tree.selection_set(item)
-        with mock.patch.object(self.app.run_tab, "_start", side_effect=started.append):
-            self.app.run_tab.run()
+        item = next(i for i, info in self.app.scripts.infos.items() if info.name == "takeoff_land.py")
+        self.app.scripts.tree.selection_set(item)
+        with mock.patch.object(self.app.controller, "_start", side_effect=started.append):
+            self.app.controller.run()
         self.assertNotIn("--design", started[0])
 
-    def test_the_run_tab_can_choose_the_design_too(self):
+    def test_run_settings_can_choose_the_design_too(self):
         self.duplicate("Racer")
-        self.app.run_tab.refresh_design_choices()
-        self.app.run_tab.design_var.set("Racer")
-        self.app.run_tab._design_chosen()
+        self.app.run_settings.refresh_design_choices()
+        self.app.run_settings.design_var.set("Racer")
+        self.app.run_settings._design_chosen()
         self.assertEqual(self.tab.library.selected(), "Racer")
-        self.app.run_tab.design_var.set(PROVIDED_CHOICE)
-        self.app.run_tab._design_chosen()
+        self.app.run_settings.design_var.set(PROVIDED_CHOICE)
+        self.app.run_settings._design_chosen()
         self.assertIsNone(self.tab.library.selected())
 
-    def test_the_run_tab_only_lists_designs_that_can_fly_here(self):
+    def test_run_settings_only_lists_designs_that_can_fly_here(self):
         self.duplicate("Flyer")
         d = self.tab.library.create("Other controller", vd.blank_document())
         d.set_controller_type("simple-flight-api")
         self.tab.library.save(d)
-        self.app.run_tab.refresh_design_choices()
-        values = list(self.app.run_tab.design_combo.cget("values"))
+        self.app.run_settings.refresh_design_choices()
+        values = list(self.app.run_settings.design_combo.cget("values"))
         self.assertIn("Flyer", values)
         self.assertNotIn("Other controller", values)
         self.assertEqual(values[0], PROVIDED_CHOICE)
@@ -589,17 +588,17 @@ class Tab(unittest.TestCase):
     def test_the_window_is_still_never_smaller_than_its_contents(self):
         settle(self.root)
         min_w, min_h = self.root.minsize()
-        # the window may not be taller or wider than the screen less room for the taskbar (see App._fit_to_screen)
+        # the window may not be taller or wider than the screen less room for the taskbar (see App._room)
         room_w = self.root.winfo_screenwidth() - self.app.px(40)
         room_h = self.root.winfo_screenheight() - self.app.px(90)
         self.assertGreaterEqual(min_w, min(self.root.winfo_reqwidth(), room_w) - 1)
         self.assertGreaterEqual(min_h, min(self.root.winfo_reqheight(), room_h) - 1)
 
-    def test_switching_tabs_shows_the_vehicles_tab(self):
-        self.app.tabs.select(self.tab)
+    def test_switching_tabs_shows_the_vehicles_panel(self):
+        self.app.dock.activate("vehicles")
         settle(self.root)
         self.assertTrue(self.tab.winfo_ismapped())
-        self.app.tabs.select(0)
+        self.app.dock.activate("run_settings")
         settle(self.root)
         self.assertFalse(self.tab.winfo_ismapped())
 

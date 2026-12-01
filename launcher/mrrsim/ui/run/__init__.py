@@ -1,1 +1,1 @@
-"""The Run tab: the script list, the run options, the Run / Stop / doctor buttons and the run's output."""
+"""Running scripts: the Scripts panel, Run settings, the toolbar, what its buttons do (run_controller.py) and the commands they send (commands.py)."""

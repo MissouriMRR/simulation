@@ -1,12 +1,8 @@
-"""The Simulator tab: Unreal's window inside this window, with the Altitude and Throttle boxes and a copy of the output.
+"""The Simulator panel: Unreal's window inside this window, under a bar of camera buttons.
 
-While a windowed run is going, the tab holds Unreal's own window (moved in by embed.py). Above the divider: the simulator
-on the left and the value boxes stacked on the right; below it: the output. The Run tab starts the watching (`watch`),
-the window ends it (`release`).
-
-The simulator is display only: it shows whatever camera was chosen last. Tab switches to flying the free camera (a green
-dot shows it took the keyboard) and back; the keys and mouse are read here, Unreal never gets them (freecam.py).
-"""
+While a windowed run is going, the panel holds Unreal's own window. Starting a run starts the
+watching, the window ends it. Closing the panel only hides it: Unreal stays inside and keeps
+running, and the panel opens again when the next run's simulator arrives."""
 from __future__ import annotations
 
 import time
@@ -15,11 +11,10 @@ from tkinter import ttk
 from typing import Callable
 
 from ..common import colors
-from ..common.output import OutputView
-from ..common.values import ValueTiles
 from . import embed, freecam
 
-KEEP_SIZE_MS = 1500  # how often the simulator is put back to the tab's size (Unreal resizes itself when a vehicle spawns)
+PANEL = "simulator"  # this panel's id in the dock
+KEEP_SIZE_MS = 1500  # how often the simulator is put back to the panel's size (Unreal resizes itself when a vehicle spawns)
 FLY_MS = 33          # how often the free camera reads the keys and moves (about 30 times a second)
 DOT_MS = 900         # how long the green dot shows
 NO_ANSWER_S = 3.0    # no answer from the free camera this long: the run has none
@@ -27,8 +22,8 @@ VK_W, VK_A, VK_S, VK_D, VK_Q, VK_E, VK_SHIFT, VK_RBUTTON = 0x57, 0x41, 0x53, 0x4
 NO_FREECAM = "This run has no free camera (it uses a scene of your own)."
 
 
-class SimulatorTab(ttk.Frame):
-    """The Simulator tab: the frame Unreal's window is moved into, the value boxes and a copy of the output."""
+class SimulatorPanel(ttk.Frame):
+    """The Simulator panel: the camera buttons and the frame Unreal's window is moved into."""
 
     def __init__(self, parent: tk.Misc, app) -> None:
         super().__init__(parent)
@@ -43,51 +38,24 @@ class SimulatorTab(ttk.Frame):
         self._look_from: tuple[int, int] | None = None  # where the cursor is held while the right button turns the view
         self._last_tick = 0.0
         self.speed = freecam.SPEED_M_S
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
-        # the simulator and the value boxes above, a copy of the output below; the divider can be dragged
-        split = ttk.PanedWindow(self, orient="vertical")
-        split.grid(row=0, column=0, sticky="nsew", padx=app.px(8), pady=app.px(8))
-        upper = ttk.Frame(split)
-        upper.columnconfigure(0, weight=1)
-        upper.rowconfigure(0, weight=1)
-        split.add(upper, weight=5)
-        self.frame = tk.Frame(upper, background=colors.SIM_BACKGROUND, highlightthickness=0, borderwidth=0)
-        self.frame.grid(row=0, column=0, sticky="nsew")
-        side = ttk.Frame(upper)  # the value boxes, and the camera buttons stacked under them
-        side.grid(row=0, column=1, sticky="n")
-        self.values = ValueTiles(side, app)
-        self.values.grid(row=0, column=0, sticky="n")
-        self.drone_button = ttk.Button(side, text="Drone view", command=self.drone_view)
-        self.reset_button = ttk.Button(side, text="Reset camera", command=self.reset_camera)
-        self.chase_button = ttk.Button(side, text="Chase camera", command=self.chase_camera)
-        for row, button in enumerate((self.drone_button, self.reset_button, self.chase_button), start=1):
-            button.grid(row=row, column=0, sticky="ew", padx=app.px(8), pady=(app.px(8), 0))
+        bar = ttk.Frame(self, padding=(app.px(6), app.px(4)))  # the camera buttons, side by side
+        bar.pack(side="top", fill="x")
+        self.drone_button = ttk.Button(bar, text="Drone view", command=self.drone_view, style="Small.TButton")
+        self.reset_button = ttk.Button(bar, text="Reset camera", command=self.reset_camera, style="Small.TButton")
+        self.chase_button = ttk.Button(bar, text="Chase camera", command=self.chase_camera, style="Small.TButton")
+        for button in (self.drone_button, self.reset_button, self.chase_button):
+            button.pack(side="left", padx=(0, app.px(6)))
         self._show_controls()
-        lower = ttk.LabelFrame(split, text="Output")
-        lower.columnconfigure(0, weight=1)
-        lower.rowconfigure(0, weight=1)
-        split.add(lower, weight=3)
-        self.output = OutputView(lower, app)
-        self.output.grid(row=0, column=0, sticky="nsew")
-        self._split, self._divider_set = split, False
-        split.bind("<Configure>", self._place_divider)
+        self.frame = tk.Frame(self, background=colors.SIM_BACKGROUND, highlightthickness=0, borderwidth=0)
+        self.frame.pack(side="top", fill="both", expand=True)
         self.note = tk.Label(self.frame, background=colors.SIM_BACKGROUND, foreground=colors.SIM_NOTE, font=app.font, justify="center",
                              text="The simulator appears here while a run is going.\n"
-                                  "(Run tab: \"Show the simulator inside this window\")")
+                                  "(Run settings: \"Show the simulator inside this window\")")
         self.note.place(relx=0.5, rely=0.5, anchor="center")
         self.frame.bind("<Configure>", lambda _e: self.resize())
-        parent.bind("<<NotebookTabChanged>>", lambda _e: self._tab_changed(), add="+")
         self.winfo_toplevel().bind("<Tab>", self._on_tab, add="+")
         self.winfo_toplevel().bind("<MouseWheel>", self._on_wheel, add="+")
         self.bind("<Destroy>", self._on_destroy, add="+")
-
-    def _place_divider(self, event) -> None:
-        """Once the tab has a size: the simulator gets the upper 62% (the output copy the rest)."""
-        if self._divider_set or event.height < 200:
-            return
-        self._divider_set = True
-        self._split.sashpos(0, int(event.height * 0.62))
 
     # ------------------------------------------------------------------------------------ timers
     def _later(self, name: str, ms: int, fn: Callable[[], None]) -> None:
@@ -108,7 +76,7 @@ class SimulatorTab(ttk.Frame):
                 self.after_cancel(pending)
 
     def _on_destroy(self, event: tk.Event) -> None:
-        """The tab is gone, so its timers must not fire again (they would run inside another window's event loop)."""
+        """The panel is gone, so its timers must not fire again (they would run inside another window's event loop)."""
         if event.widget is self:
             self._cancel()
             if self.link is not None:
@@ -131,7 +99,7 @@ class SimulatorTab(ttk.Frame):
 
     def _on_tab(self, _event) -> str | None:
         """Tab, while the simulator is showing here, switches between showing and flying; elsewhere it is left alone."""
-        if self.embedder is None or self.app.tabs.select() != str(self):
+        if self.embedder is None or not self.app.dock.is_showing(PANEL):
             return None
         if self.flying:
             self.stop_flying()
@@ -139,9 +107,10 @@ class SimulatorTab(ttk.Frame):
             self.start_flying()
         return "break"
 
-    def _tab_changed(self) -> None:
+    def dock_changed(self) -> None:
+        """The panels moved, closed or switched: refit the simulator, and stop flying once this panel is hidden."""
         self.resize()
-        if self.flying and self.app.tabs.select() != str(self):
+        if self.flying and not self.app.dock.is_showing(PANEL):
             self.stop_flying()
 
     def start_flying(self) -> None:
@@ -250,12 +219,12 @@ class SimulatorTab(ttk.Frame):
 
     # ------------------------------------------------------------------------------------ the simulator's window
     def resize(self) -> None:
-        """Make the simulator fill the tab again (the tab changed size, or was selected)."""
+        """Make the simulator fill the panel again (the panel changed size, moved, or was shown)."""
         if self.embedder is not None:
             self.embedder.resize()
 
     def watch(self, wanted: Callable[[], bool], on_attached: Callable[[], None]) -> None:
-        """After a run starts: wait for Unreal's window (while `wanted()`), then move it into this tab and call
+        """After a run starts: wait for Unreal's window (while `wanted()`), then move it into this panel and call
         `on_attached`. Does nothing off Windows or when Unreal is not set to run in a window."""
         if not (embed.available() and self.app.cfg.unreal.windowed):
             return
@@ -266,16 +235,17 @@ class SimulatorTab(ttk.Frame):
                               lambda embedder: self._attached(embedder, on_attached), wanted)
 
     def _attached(self, embedder: embed.Embedder, on_attached: Callable[[], None]) -> None:
-        """Unreal's window is in the tab: show the tab and keep the window its size."""
+        """Unreal's window is in the panel: show the panel (opening it again if it was closed) and keep the window its
+        size."""
         self.embedder = embedder
         self.note.place_forget()
-        self.app.tabs.select(self)
+        self.app.dock.show(PANEL)
         self._show_controls()
         on_attached()
         self._keep_size()
 
     def _keep_size(self) -> None:
-        """Unreal resizes its own window when the vehicle spawns; put it back to the tab's size."""
+        """Unreal resizes its own window when the vehicle spawns; put it back to the panel's size."""
         embedder = self.embedder
         if embedder is None:
             return

@@ -1,6 +1,6 @@
 """Where the vehicle spawns, chosen with script arguments:  --airsim --position X Y Z --rotation ROLL PITCH YAW
 
-The student types them in the Run tab's "Script arguments" box. They are for the launcher, not for the script: `extract`
+The student types them in the "Script arguments" box of Run settings. They are for the launcher, not for the script: `extract`
 takes them out of the argument list before the script gets it, and the scene generator (scenegen.py) places the vehicle.
 They only count together with --airsim (which the script still receives). Units: meters and degrees, in the simulator's
 NED frame (X forward, Y right, Z down: a negative Z is above the ground), like the Vehicles tab's position and rotation.

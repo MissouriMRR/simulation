@@ -91,14 +91,14 @@ Everything is in the `mrrsim` package (`launcher/mrrsim/`), grouped by what it i
 | `userscripts/pipinstall.py` | `mrrsim pip install`: runs pip in the script image into one folder and import-tests the result |
 | `designs/vehicle_schema.py` | the catalog of every Project AirSim robot-config setting (types, ranges, defaults, help, where docs and code disagree) |
 | `designs/vehicle_design.py` | a vehicle design as blocks: add/remove/rename with references, undo, validation, and the folder of saved designs |
-| `ui/app.py` | the window shell: Tk window, fonts, the three tabs, the launcher process, and what the tabs share |
-| `ui/run/` | the Run tab (`run_tab.py`) and the commands it sends and the answers it reads (`commands.py`) |
-| `ui/vehicles/vehicle_tab.py` | the Vehicles tab (a form made from the catalog) |
-| `ui/simulator/` | the Simulator tab (`simulator_tab.py`) and Unreal's window embedding (`embed.py`) |
-| `ui/common/` | what the tabs share: `launcher_process.py` (the process the window runs), `output.py`, `values.py` (value boxes), `files.py` |
+| `ui/app.py` | the window shell: Tk window, fonts, menu, toolbar, status bar, the panels, the launcher process, and what the panels share |
+| `ui/dock/` | the dockable panels: the layout as data (`model.py`), its file (`store.py`), the areas, tabs and dragging (`dock.py`) |
+| `ui/run/` | the Scripts panel (`scripts_panel.py`), Run settings (`run_settings.py`), the toolbar (`toolbar.py`), what its buttons do (`run_controller.py`), and the commands they send and the answers they read (`commands.py`) |
+| `ui/vehicles/vehicle_tab.py` | the Vehicles panel (a form made from the catalog) |
+| `ui/simulator/` | the Simulator panel (`simulator_panel.py`), Unreal's window embedding (`embed.py`) and the free camera (`freecam.py`) |
+| `ui/common/` | what the panels share: `launcher_process.py` (the process the window runs), `output.py` (the Console), `values.py` (value boxes), `files.py` |
 
 The window runs `mrrsim run ...` as a background process and shows its output; it never starts the simulator itself.
-Tests mirror this: `tests/ui/` has one file per tab and for the shared parts.
 
 Tests (no WSL or podman needed):
 

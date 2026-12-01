@@ -1,10 +1,12 @@
-"""The output text of a run (read-only, colored by kind of line). The Run tab and the Simulator tab each show one."""
+"""The output text of a run (read-only, colored by kind of line), shown in the Console panel."""
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
 
+from ...core import paths
 from . import colors
+from .files import open_folder
 
 
 class OutputView(ttk.Frame):
@@ -45,3 +47,17 @@ class OutputView(ttk.Frame):
     def contents(self) -> str:
         """All the text shown, one line per output line."""
         return self.text.get("1.0", "end")
+
+
+class ConsolePanel(ttk.Frame):
+    """The Console panel: the output, under a bar with Open flight logs and Clear output."""
+
+    def __init__(self, parent: tk.Misc, app) -> None:
+        super().__init__(parent)
+        bar = ttk.Frame(self, padding=(app.px(6), app.px(4)))
+        bar.pack(side="top", fill="x")
+        ttk.Button(bar, text="Clear output", command=app.clear_output, style="Small.TButton").pack(side="right")
+        ttk.Button(bar, text="Open flight logs", command=lambda: open_folder(paths.work_dir() / "logs"),
+                   style="Small.TButton").pack(side="right", padx=(0, app.px(6)))
+        self.output = OutputView(self, app)
+        self.output.pack(side="top", fill="both", expand=True)

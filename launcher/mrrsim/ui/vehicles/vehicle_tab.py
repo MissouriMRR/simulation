@@ -273,7 +273,7 @@ class VehiclesTab(ttk.Frame):
     def _shortcut(self, action: Callable[[], None]):
         """A keyboard shortcut that only acts while this tab is showing and the focus is not in a text field."""
         def handler(event) -> str | None:
-            # only when this tab is the one showing (the Run tab has no use for Ctrl+Z)
+            # only when this tab is the one showing (the other panels have no use for Ctrl+Z)
             if not self.winfo_ismapped():
                 return None
             if isinstance(event.widget, (tk.Text, tk.Entry, ttk.Entry)):

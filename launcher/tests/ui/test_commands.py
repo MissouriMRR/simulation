@@ -1,4 +1,4 @@
-"""ui/run/commands.py: what the Run tab says to the launcher and how it reads the answers. Always runs (no window)."""
+"""ui/run/commands.py: what the window says to the launcher and how it reads the answers. Always runs (no window)."""
 import json
 import tempfile
 import unittest

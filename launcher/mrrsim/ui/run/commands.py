@@ -1,4 +1,4 @@
-"""What the Run tab says to the launcher and how it reads the launcher's answers (no widgets, so it is tested directly)."""
+"""What the window says to the launcher and how it reads the launcher's answers."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ from ...core import config, ports
 from ..common.launcher_process import cli_command, stop_file
 
 RESOLUTIONS = ["1280x720", "960x540", "640x360"]
-PROVIDED_CHOICE = "Provided vehicle"  # the Run tab's vehicle choice that means 'no design'
+PROVIDED_CHOICE = "Provided vehicle"  # Run settings' vehicle choice that means 'no design'
 MAX_VEHICLES = ports.MAX_VEHICLES
 STOPPED = 130  # the launcher's exit code after Ctrl+C or the Stop button
 
@@ -31,12 +31,12 @@ IARC_SPAWN_Z = -15.0  # the provided scene's spawn height (sim_config/scene_ardu
 
 # a fragment of a launcher log line -> what to tell the student (test_commands.py checks the launcher still logs each)
 PROGRESS = [
-    ("Checking that WSL is responsive", "Waking up WSL (the first start can take a minute)..."),
+    ("Checking that WSL is responsive", "Waking up WSL..."),
     ("preflight: checking", "Checking this computer..."),
-    ("started Unreal", "Starting the simulator..."),
-    ("loading scene", "Loading the scene..."),
-    ("starting SITL", "Starting the flight controller..."),
-    ("running script", "Running your script"),
+    ("started Unreal", "Starting simulator..."),
+    ("loading scene", "Loading scene..."),
+    ("starting SITL", "Starting flight controller..."),
+    ("running script", "Running script..."),
     ("shutting down", "Shutting down..."),
 ]
 
@@ -54,7 +54,7 @@ def build_run_command(
     project: Path | None = None, script_args: str = "", design: str | None = None, per_vehicle: bool = False,
     home: str | None = None, copy_env: dict[str, list[str]] | None = None,
 ) -> list[str]:
-    """The command of a simulation run: `mrrsim run <script>` with the options picked in the Run tab."""
+    """The command of a simulation run: `mrrsim run <script>` with the options picked in Run settings."""
     command = _launcher(config_file, "run", str(script), "--vehicles", str(vehicles))
     if project:
         command += ["--project", str(project)]

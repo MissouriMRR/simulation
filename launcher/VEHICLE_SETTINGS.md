@@ -80,7 +80,7 @@ camera's pictures to the script instead (README, "Receiving a camera's pictures 
 - **Scene settings** (clock, weather, home point, other actors) are not vehicle settings; they stay in the scene
   file the launcher generates from `sim_config/scene_ardupilot_quadrotor.jsonc`.
 - **Controller types other than ArduPilot** can be edited and saved, but the launcher's SITL containers are
-  ArduPilot, so such a design is marked "cannot be flown here" and cannot be chosen in the Run tab.
+  ArduPilot, so such a design is marked "cannot be flown here" and cannot be chosen in Run settings.
 - **Comments** in a `.jsonc` file are not kept when the design is saved (the file is written again from its data,
   keeping the key order). Settings the catalog does not know are kept as they are.
 - **`script`** (environment-actor trajectories) is not a robot setting and is kept untouched if present.

@@ -40,6 +40,7 @@ class ValueTiles(ttk.Frame):
 
     def __init__(self, parent: tk.Misc, app) -> None:
         super().__init__(parent, padding=(app.px(10), 0, app.px(2), 0))
+        self.columnconfigure(0, weight=1)  # the boxes are as wide as the Values panel
         self.labels: dict[str, tk.Label] = {}
         for row, (key, (_pattern, title, _fmt)) in enumerate(VALUES.items()):
             tile = tk.Frame(self, highlightthickness=1, highlightbackground=colors.BORDER, background=colors.SURFACE)
