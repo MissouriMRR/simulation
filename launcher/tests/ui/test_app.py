@@ -11,6 +11,7 @@ from unittest import mock
 
 from mrrsim.core import config
 from mrrsim.ui import app as window
+from mrrsim.ui.common import menubar
 from mrrsim.ui.common.values import NO_VALUE
 
 from .window_fixture import GUI, NEEDS_GUI, WindowTest
@@ -29,6 +30,14 @@ class Main(unittest.TestCase):
                 self.assertEqual(window.main(), 2, where)
             self.assertIn(str(error), box.call_args.args[0])
             root.assert_not_called()
+
+    def test_a_window_closed_to_reopen_is_opened_again(self):
+        windows = [mock.Mock(reopen=True), mock.Mock(reopen=False)]  # Preferences' Save closed the first one
+        with mock.patch.object(window.os, "name", "posix"), mock.patch.object(window.tk, "Tk") as root, \
+                mock.patch.object(window, "App", side_effect=windows) as app:
+            self.assertEqual(window.main(mock.Mock()), 0)
+        self.assertEqual(app.call_count, 2)
+        self.assertEqual(root.return_value.mainloop.call_count, 2)
 
 
 @unittest.skipUnless(GUI, NEEDS_GUI)
@@ -52,6 +61,115 @@ class Shared(WindowTest):
             self.app.on_close()
         stop.assert_called_once()
         self.assertTrue(self.app.closing)
+
+    def submenu(self, label):
+        menu = self.root.nametowidget(self.root["menu"])
+        return self.root.nametowidget(menu.entrycget(label, "menu"))
+
+    def test_the_menu_bar_is_file_edit_view_help(self):
+        menu = self.root.nametowidget(self.root["menu"])
+        labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
+        self.assertEqual(labels, ["File", "Edit", "View", "Help"])
+        self.assertIsNone(self.submenu("File").index("end"))  # empty
+        self.assertEqual(self.submenu("Edit").entrycget(0, "label"), "Preferences...")
+        self.assertIsNotNone(self.submenu("View").index("end"))
+        self.assertEqual(self.submenu("Help").entrycget(0, "label"), "Documentation")
+
+    def test_help_documentation_opens_the_docs_in_the_browser(self):
+        with mock.patch.object(window.webbrowser, "open") as browser:
+            self.submenu("Help").invoke("Documentation")
+        browser.assert_called_once_with("https://missourimrr.github.io/simulation/")
+
+    def test_edit_preferences_opens_the_preferences_window(self):
+        self.submenu("Edit").invoke("Preferences...")
+        self.assertEqual(self.app._preferences.title(), "Preferences")
+
+    def reopen_with(self, saved_colors):
+        """A new window, after these colors were saved."""
+        self.root.destroy()
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        (self.workdir / "colors.json").write_text(json.dumps({"version": 1, "colors": saved_colors}), encoding="utf-8")
+        self.addCleanup(window.appearance.apply, {})
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.app = window.App(self.root, self.cfg)
+
+    def test_a_new_window_uses_the_saved_colors_and_keeps_the_windows_look(self):
+        self.reopen_with({"STATUS_BAR": "#202020"})
+        self.assertEqual(self.app.status.cget("background"), "#202020")
+        self.assertEqual(self.app.dock.center.tabs["simulator"].title.cget("background"), window.colors.TAB_STRIP)
+        self.assertFalse(self.app.painted)
+        self.assertNotEqual(ttk.Style(self.root).theme_use(), window.theme.THEME)
+        self.assertIsNone(self.app.menubar)  # Windows' own menu bar
+        self.assertTrue(str(self.root["menu"]))
+
+    def test_the_dark_theme_draws_the_whole_window_dark(self):
+        dark = window.colors.DARK_THEME
+        self.reopen_with(dark)
+        style = ttk.Style(self.root)
+        self.assertTrue(self.app.painted)
+        self.assertEqual(style.theme_use(), window.theme.THEME)
+        self.assertEqual(str(self.root.cget("background")), dark["WINDOW"])
+        self.assertEqual(style.lookup("TButton", "background"), dark["BUTTON"])
+        self.assertEqual(style.lookup("Treeview", "fieldbackground"), dark["SURFACE"])
+        self.assertEqual(str(self.app.console.output.text.cget("background")), dark["SURFACE"])  # the Console
+        self.assertEqual(str(self.app.console.output.text.cget("foreground")), dark["TEXT"])
+        self.assertEqual(str(self.app.run_settings.details.cget("background")), dark["WINDOW"])  # plain tk labels
+        self.assertEqual(self.app.dock.center.tabs["run_settings"].title.cget("background"), dark["SURFACE"])  # active tab
+        self.assertEqual(int(style.lookup("Treeview", "rowheight")),  # the sizes are set for the drawn style too
+                         self.app.font.metrics("linespace") + self.app.px(18))
+
+    def test_in_the_dark_theme_a_list_shows_its_selection_in_the_selection_colors(self):
+        dark = window.colors.DARK_THEME
+        self.reopen_with(dark)
+        listbox = tk.Listbox(self.root)  # as in a combobox's list
+        self.assertEqual((str(listbox.cget("background")), str(listbox.cget("foreground"))), (dark["SURFACE"], dark["TEXT"]))
+        self.assertEqual(str(listbox.cget("selectforeground")), dark["SELECTION_TEXT"])
+        self.assertEqual(str(listbox.cget("selectbackground")), dark["SELECTION"])
+        self.assertEqual(str(self.app.console.output.text.cget("selectforeground")), dark["SELECTION_TEXT"])
+
+    def test_in_the_dark_theme_a_combobox_list_opens_with_no_frame_line(self):
+        self.reopen_with(window.colors.DARK_THEME)
+        style = ttk.Style(self.root)
+        self.assertEqual(int(style.lookup("ComboboxPopdownFrame", "borderwidth")), 0)
+        with mock.patch.object(window.theme.embed, "no_border") as no_border:
+            self.root.tk.call("ttk::combobox::Post", str(self.app.run_settings.design_combo))
+            self.root.update()
+        no_border.assert_called()  # the list's own window, as it opens
+        self.root.tk.call("ttk::combobox::Unpost", str(self.app.run_settings.design_combo))
+
+    def test_the_dark_theme_draws_its_own_menu_bar(self):
+        dark = window.colors.DARK_THEME
+        self.reopen_with(dark)
+        bar = self.app.menubar
+        self.assertEqual(str(self.root["menu"]), "")  # not Windows' own, which stays light
+        self.assertEqual(list(bar.titles), ["File", "Edit", "View", "Help"])
+        self.assertEqual((str(bar.cget("background")), bar.titles["View"].cget("foreground")), (dark["WINDOW"], dark["TEXT"]))
+        self.assertLess(int(bar.grid_info()["row"]), int(self.app.toolbar.grid_info()["row"]))  # above the toolbar
+        bar.open("File")
+        self.assertIsNone(bar.popup)  # empty: nothing opens
+        with mock.patch.object(menubar.embed, "no_border") as no_border:
+            bar.open("View")
+        no_border.assert_called_once()  # its window has no frame line
+        rows = [r for r in bar.popup.winfo_children() if r.winfo_children()]
+        self.assertEqual([r.winfo_children()[1].cget("text") for r in rows],
+                         ["Scripts", "Simulator", "Vehicles", "Run settings", "Console", "Values", "Reset layout"])
+        self.assertEqual([r.winfo_children()[0].cget("text") for r in rows], [menubar.CHECK] * 6 + [""])
+        self.assertEqual(str(bar.popup.cget("background")), dark["SURFACE"])
+        console = next(e for e in bar.menus["View"].entries if e.get("label") == "Console")
+        bar.choose(console)  # closes the menu, then the panel
+        self.assertIsNone(bar.popup)
+        self.assertIsNone(self.app.dock.layout.area_of("console"))
+        bar.menus["View"].invoke("Console")
+        self.assertEqual(self.app.dock.layout.area_of("console"), "bottom")
+        bar.open("Help")
+        bar._pressed(mock.Mock(x_root=-30000, y_root=-30000))  # a press outside the menu
+        self.assertIsNone(bar.popup)
+        with mock.patch.object(window.webbrowser, "open") as browser:
+            bar.menus["Help"].invoke("Documentation")
+        browser.assert_called_once_with(window.DOCS_URL)
+        bar.menus["Edit"].invoke("Preferences...")
+        self.assertEqual(self.app._preferences.title(), "Preferences")
 
     def test_the_default_layout_puts_scripts_left_the_work_in_the_center_console_below_and_values_right(self):
         areas = {name: (area.panels, area.active) for name, area in self.app.dock.layout.areas.items()}

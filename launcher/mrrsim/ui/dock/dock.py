@@ -213,8 +213,9 @@ class DockManager:
         """Is `panel` open and the active tab of its area?"""
         return model.is_showing(self.layout, panel)
 
-    def fill_view_menu(self, menu: tk.Menu) -> None:
-        """The View menu: one check per panel (checked while open) and Reset layout."""
+    def fill_view_menu(self, menu) -> None:
+        """The View menu (a tk.Menu, or the drawn one of common/menubar.py): one check per panel (checked while open)
+        and Reset layout."""
         for spec in self.specs.values():
             var = self.view_vars[spec.id] = tk.BooleanVar(self.root, value=self.layout.area_of(spec.id) is not None)
             menu.add_checkbutton(label=spec.title, variable=var,

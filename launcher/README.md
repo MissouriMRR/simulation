@@ -93,10 +93,11 @@ Everything is in the `mrrsim` package (`launcher/mrrsim/`), grouped by what it i
 | `designs/vehicle_design.py` | a vehicle design as blocks: add/remove/rename with references, undo, validation, and the folder of saved designs |
 | `ui/app.py` | the window shell: Tk window, fonts, menu, toolbar, status bar, the panels, the launcher process, and what the panels share |
 | `ui/dock/` | the dockable panels: the layout as data (`model.py`), its file (`store.py`), the areas, tabs and dragging (`dock.py`) |
+| `ui/preferences/` | Edit > Preferences: the window's colors and their file, `Documents\MRRSimulator\colors.json`, and the themes (Light, Dark, and those made with "Create theme...", kept in `themes.json`) (`appearance.py`; without the files, the colors of `ui/common/colors.py`, which are Light), and the window that changes them (`preferences_window.py`) |
 | `ui/run/` | the Scripts panel (`scripts_panel.py`), Run settings (`run_settings.py`), the toolbar (`toolbar.py`), what its buttons do (`run_controller.py`), and the commands they send and the answers they read (`commands.py`) |
 | `ui/vehicles/vehicle_tab.py` | the Vehicles panel (a form made from the catalog) |
 | `ui/simulator/` | the Simulator panel (`simulator_panel.py`), Unreal's window embedding (`embed.py`) and the free camera (`freecam.py`) |
-| `ui/common/` | what the panels share: `launcher_process.py` (the process the window runs), `output.py` (the Console), `values.py` (value boxes), `files.py` |
+| `ui/common/` | what the panels share: `launcher_process.py` (the process the window runs), `output.py` (the Console), `values.py` (value boxes), `files.py`, `colors.py` (every color), `theme.py` (draws the widgets in a theme's colors when they aren't Light's), `menubar.py` (the menu bar and menus drawn in those colors) |
 
 The window runs `mrrsim run ...` as a background process and shows its output; it never starts the simulator itself.
 

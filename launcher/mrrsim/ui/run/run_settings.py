@@ -26,7 +26,7 @@ class RunSettings(ttk.Frame):
         self.title_label.grid(row=0, column=0, sticky="w")
         # plain tk labels: they can be given a fixed number of lines, so the options below stay where they are
         # whichever script is selected (and however long its description is)
-        panel = ttk.Style(self).lookup("TFrame", "background") or colors.PANEL_FALLBACK
+        panel = ttk.Style(self).lookup("TFrame", "background") or colors.WINDOW
         text_kw = dict(justify="left", anchor="nw", bg=panel, font=app.font, borderwidth=0, padx=0, pady=0)
         self.details = tk.Label(self, text="", height=3, **text_kw)
         self.details.grid(row=1, column=0, sticky="ew", pady=(px(8), 0))

@@ -19,6 +19,11 @@ def ui_files():
     return [p for p in sorted(UI.rglob("*.py")) if p != PALETTE]
 
 
+def palette():
+    """The colors of colors.py by name (DARK_THEME is the Dark theme's table of them, not a color)."""
+    return {n: v for n, v in vars(colors).items() if n.isupper() and n != "DARK_THEME"}
+
+
 class Palette(unittest.TestCase):
     def test_no_window_file_writes_a_color_of_its_own(self):
         found = []
@@ -29,14 +34,18 @@ class Palette(unittest.TestCase):
         self.assertEqual(found, [], "use a color of ui/common/colors.py instead")
 
     def test_every_color_of_the_palette_is_used(self):
-        names = [n for n in vars(colors) if n.isupper()]
         text = "\n".join(p.read_text(encoding="utf-8") for p in ui_files())
-        unused = [n for n in names if f"colors.{n}" not in text]
+        unused = [n for n in palette() if f"colors.{n}" not in text]
         self.assertEqual(unused, [], "colors nothing uses")
 
     def test_every_color_is_a_hex_color(self):
-        for name in (n for n in vars(colors) if n.isupper()):
-            self.assertRegex(getattr(colors, name), r"^#[0-9a-f]{6}$", name)
+        for name, value in palette().items():
+            self.assertRegex(value, r"^#[0-9a-f]{6}$", name)
+
+    def test_the_dark_theme_has_every_color_but_the_see_through_key(self):
+        self.assertEqual(sorted(colors.DARK_THEME), sorted(n for n in palette() if n != "OVERLAY_KEY"))
+        for name, value in colors.DARK_THEME.items():
+            self.assertRegex(value, r"^#[0-9a-f]{6}$", name)
 
 
 if __name__ == "__main__":

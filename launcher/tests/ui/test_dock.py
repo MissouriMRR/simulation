@@ -76,7 +76,7 @@ class Dock(WindowTest):
         self.assertNotIn("console", self.dock.bottom.tabs)
         self.assertFalse(self.dock.view_vars["console"].get())
         menu = self.root.nametowidget(self.root["menu"])
-        view = self.root.nametowidget(menu.entrycget(0, "menu"))
+        view = self.root.nametowidget(menu.entrycget("View", "menu"))
         titles = [view.entrycget(i, "label") for i in range(view.index("end") + 1) if view.type(i) != "separator"]
         self.assertEqual(titles, ["Scripts", "Simulator", "Vehicles", "Run settings", "Console", "Values", "Reset layout"])
         view.invoke(titles.index("Console"))

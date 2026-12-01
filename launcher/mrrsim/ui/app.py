@@ -14,17 +14,21 @@ import queue
 import sys
 import tkinter as tk
 import traceback
+import webbrowser
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
 from ..core import config, paths
 from ..designs import vehicle_design
-from .common import colors
+from .common import colors, theme
 from .common.launcher_process import Runner
+from .common.menubar import DropMenu, MenuBar
 from .common.output import ConsolePanel
 from .common.values import ValueTiles
 from .dock import model, store
 from .dock.dock import DockManager
+from .preferences import appearance
+from .preferences.preferences_window import PreferencesWindow
 from .run.run_controller import RunController
 from .run.run_settings import RunSettings
 from .run.scripts_panel import ScriptsPanel
@@ -37,6 +41,7 @@ POLL_MS = 100       # how often the window takes what the launcher printed
 CLOSE_WAIT_S = 60   # closing during a run: how long the launcher gets to shut everything down before it is killed
 SAVE_MS = 500       # the layout is saved this long after the last change to it
 START_SIZE = (1780, 1000)  # the first start's window (before scaling): room for Vehicles between Scripts and Values
+DOCS_URL = "https://missourimrr.github.io/simulation/"  # Help > Documentation
 # the panels, in the order their tabs start in each area
 PANELS = [
     model.PanelSpec("scripts", "Scripts", "left"),
@@ -61,7 +66,10 @@ class App:
         self._save_id: str | None = None
         self._alive = True             # False once the window is destroyed
         self._placed = False           # True once the window has its starting size and place
+        self.reopen = False            # Preferences' Save: open a new window once this one has closed (main)
+        self._preferences: PreferencesWindow | None = None
 
+        appearance.apply(appearance.load())  # the saved colors, before any widget takes one
         self.scale = max(1.0, root.winfo_fpixels("1i") / 96)  # 1.25 at 125% screen scaling
         root.title("MRRSimulator")
         self._set_icon()
@@ -72,6 +80,7 @@ class App:
         self._build()
         self.scripts.refresh()
         self._place_window()
+        self.dark_title_bar(root)
         self._poll_id = root.after(POLL_MS, self._poll)
 
     # ---------------------------------------------------------------------------------- layout
@@ -90,7 +99,7 @@ class App:
         return int(round(n * self.scale))
 
     def _style(self) -> None:
-        """The fonts and the ttk styles every tab uses."""
+        """The fonts and the ttk styles every tab uses, in the theme's colors when it is drawn (see common/theme.py)."""
         base = tkfont.nametofont("TkDefaultFont")
         base.configure(family="Segoe UI", size=10)
         tkfont.nametofont("TkTextFont").configure(family="Segoe UI", size=10)
@@ -98,6 +107,9 @@ class App:
         self.font_bold = tkfont.Font(family="Segoe UI", size=10, weight="bold")
         self.font_title = tkfont.Font(family="Segoe UI", size=14, weight="bold")
         style = ttk.Style(self.root)
+        self.painted = not appearance.native()  # the theme's Window colors are not Light's: draw the widgets in them
+        if self.painted:
+            style.theme_use(theme.THEME)  # first: the sizes below are set for the style in use
         # a row is the text plus generous air above and below, so neighboring rows never touch
         style.configure("Treeview", rowheight=self.font.metrics("linespace") + self.px(18), font=self.font)
         style.configure("Dense.Treeview", rowheight=self.font.metrics("linespace") + self.px(9), font=self.font)  # the Vehicles tab
@@ -111,6 +123,15 @@ class App:
         style.configure("TLabelframe", padding=self.px(14))
         style.configure("TLabelframe.Label", font=self.font_bold)
         style.configure("TCheckbutton", padding=(0, self.px(4)))
+        if self.painted:
+            theme.paint(self.root, style)
+
+    def dark_title_bar(self, window: tk.Misc) -> None:
+        """A drawn theme with a dark window gets a dark title bar too (the main window's and the Preferences'). Call it
+        after the window's other settings: Tk makes the frame (title bar) again when one of them changes."""
+        if self.painted and appearance.is_dark(colors.WINDOW):
+            window.update()  # shown and settled: its frame is the one that stays
+            embed.dark_title_bar(int(window.wm_frame(), 16))
 
     def _room(self) -> tuple[int, int]:
         """The most room the window may take on the screen (leaving the taskbar and some air)."""
@@ -137,7 +158,7 @@ class App:
         root = self.root
         self._style()
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(1, weight=1)
+        root.rowconfigure(2, weight=1)  # rows: a drawn theme's menu bar, the toolbar, the dock, the status bar
         self.library = vehicle_design.Library(paths.vehicles_dir(), self.cfg.scene.config_dir)
         try:
             self.library.ensure_shipped()  # the IARC Drone and any other shipped design: in every list from the start
@@ -145,13 +166,13 @@ class App:
             pass  # the folder cannot be written now; Run IARC tries again and says why
         self.controller = RunController(self)
         self.toolbar = Toolbar(root, self, self.controller)
-        self.toolbar.grid(row=0, column=0, sticky="ew")
+        self.toolbar.grid(row=1, column=0, sticky="ew")
         self.dock = DockManager(root, PANELS, store.load(PANELS, self.scale, START_ACTIVE, self._room()), px=self.px,
                                 font=self.font, default=lambda: model.default_layout(PANELS, self.scale, START_ACTIVE),
                                 on_change=self._dock_changed)
-        self.dock.outer.grid(row=1, column=0, sticky="nsew")
+        self.dock.outer.grid(row=2, column=0, sticky="nsew")
         status_bar = tk.Frame(root, background=colors.STATUS_BAR)
-        status_bar.grid(row=2, column=0, sticky="ew")
+        status_bar.grid(row=3, column=0, sticky="ew")
         self.status = tk.Label(status_bar, text="", anchor="w", justify="left", font=self.font,
                                background=colors.STATUS_BAR, padx=self.px(10), pady=self.px(3))
         self.status.pack(fill="x")
@@ -169,14 +190,50 @@ class App:
         for panel, widget in (("scripts", self.scripts), ("simulator", self.simulator), ("vehicles", self.vehicles_tab),
                               ("run_settings", self.run_settings), ("console", self.console), ("values", values_panel)):
             self.dock.attach(panel, widget)
-        menu = tk.Menu(root, tearoff=False)
-        view = tk.Menu(menu, tearoff=False)
-        menu.add_cascade(label="View", menu=view)
-        self.dock.fill_view_menu(view)
-        root.configure(menu=menu)
+        self._menus()
         self.dock.apply()
         self.run_settings.refresh_design_choices()
         self.controller.set_idle("Ready")
+
+    def _menus(self) -> None:
+        """File, Edit, View and Help: Windows' own menu bar, or in a drawn theme one drawn in its colors (Windows draws
+        its menus light whatever the theme)."""
+        if self.painted:
+            menu = self.menubar = MenuBar(self.root, self.font, self.px)
+            menu.grid(row=0, column=0, sticky="ew")
+            submenus = [DropMenu() for _ in range(4)]
+        else:
+            menu, self.menubar = tk.Menu(self.root, tearoff=False), None
+            submenus = [tk.Menu(menu, tearoff=False) for _ in range(4)]
+        file_menu, edit, view, help_menu = submenus  # File: empty for now
+        edit.add_command(label="Preferences...", command=self.open_preferences)
+        help_menu.add_command(label="Documentation", command=lambda: webbrowser.open(DOCS_URL))  # in the default browser
+        for label, submenu in (("File", file_menu), ("Edit", edit), ("View", view), ("Help", help_menu)):
+            menu.add_cascade(label=label, menu=submenu)
+        self.dock.fill_view_menu(view)
+        if not self.painted:
+            self.root.configure(menu=menu)
+
+    # ------------------------------------------------------------------------------------ preferences
+    def open_preferences(self) -> None:
+        """Edit > Preferences: the Preferences window (the one already open, if there is one)."""
+        if self._preferences is not None and self._preferences.winfo_exists():
+            self._preferences.lift()
+            return
+        self._preferences = PreferencesWindow(self)
+
+    def reopen_window(self) -> bool:
+        """Close this window so main() opens a new one (built in the colors just saved), keeping the layout. Not during
+        a run, and not when unsaved design changes are kept; returns whether the window is closing."""
+        if self.runner.running:
+            return False
+        self.save_layout()
+        if not self.vehicles_tab.confirm_discard():
+            return False
+        self.simulator.release()
+        self.reopen = True
+        self.root.destroy()
+        return True
 
     # ------------------------------------------------------------------------------------ the layout
     def _dock_changed(self) -> None:
@@ -308,10 +365,12 @@ def main(cfg: config.Config | None = None) -> int:
     except (OSError, ValueError) as exc:  # not found, not readable, or not valid (ConfigError is a ValueError)
         _error_box(f"MRRSimulator could not read its settings:\n\n{exc}")
         return 2
-    root = tk.Tk()
-    App(root, cfg)
-    root.mainloop()
-    return 0
+    while True:  # a window closed by Preferences' Save is opened again, in the new colors
+        root = tk.Tk()
+        app = App(root, cfg)
+        root.mainloop()
+        if not app.reopen:
+            return 0
 
 
 def _error_box(message: str) -> None:

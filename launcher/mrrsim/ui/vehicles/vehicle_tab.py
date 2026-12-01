@@ -212,7 +212,7 @@ class VehiclesTab(ttk.Frame):
         self.form_canvas.bind("<Configure>", self._form_resized)
         self.form_canvas.bind("<Enter>", lambda _e: self.form_canvas.bind_all("<MouseWheel>", self._wheel))
         self.form_canvas.bind("<Leave>", lambda _e: self.form_canvas.unbind_all("<MouseWheel>"))
-        panel = ttk.Style(self).lookup("TFrame", "background") or colors.PANEL_FALLBACK
+        panel = ttk.Style(self).lookup("TFrame", "background") or colors.WINDOW
         self.form_canvas.configure(bg=panel)
         self.help_label = tk.Label(right, text="", justify="left", anchor="nw", height=3, fg=colors.MUTED, bg=panel, font=self.app.font,
                                    wraplength=px(420))

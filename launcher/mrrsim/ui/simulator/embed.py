@@ -24,6 +24,8 @@ WS_CLIPCHILDREN, WS_CLIPSIBLINGS = 0x02000000, 0x04000000
 WS_EX_APPWINDOW, WS_EX_WINDOWEDGE, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE = 0x40000, 0x100, 0x200, 0x1, 0x20000
 WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_NOACTIVATE = 0x80000, 0x20, 0x08000000
 SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED, SWP_SHOWWINDOW = 0x0004, 0x0010, 0x0020, 0x0040
+SWP_NOSIZE, SWP_NOMOVE = 0x0001, 0x0002
+DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE = 20, 34, 0xFFFFFFFE
 SW_SHOW = 5
 FRAME_STYLES = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER | WS_DLGFRAME | WS_POPUP
 FRAME_EX_STYLES = WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE
@@ -125,6 +127,31 @@ def click_through(hwnd: int) -> None:
     if IS_WINDOWS:
         ex_style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
         user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
+
+
+def _dwm_set(hwnd: int, attribute: int, value: int) -> bool:
+    """Set a window attribute the desktop window manager draws by; False where Windows has no such attribute."""
+    if not IS_WINDOWS:
+        return False
+    data = ctypes.c_uint(value)
+    try:
+        return ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), attribute, ctypes.byref(data),
+                                                          ctypes.sizeof(data)) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def dark_title_bar(hwnd: int) -> None:
+    """Draw this top-level window's title bar dark (Windows 10 20H1 and later)."""
+    if _dwm_set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 1):
+        # a window already shown keeps its light title bar until its frame is drawn again
+        user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+
+
+def no_border(hwnd: int) -> None:
+    """No frame line around this pop-up window: Windows 11 draws a thin light one around every window (Windows 10 has
+    none to remove)."""
+    _dwm_set(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE)
 
 
 def on_a_monitor(x: int, y: int, width: int, height: int) -> bool:
