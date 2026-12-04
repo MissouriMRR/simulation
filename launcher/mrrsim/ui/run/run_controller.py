@@ -71,7 +71,8 @@ class RunController:
         design = self.library.selected()  # None: the provided vehicle
         scripts.save_args(info.path, typed)  # remembered for the next time this script is picked
         command = build_run_command(self.cfg.source, info.path, count, settings.cameras_off.get(), size or None,
-                                    project=info.project, script_args=typed, design=design)
+                                    project=info.project, script_args=typed, design=design,
+                                    shown_here=self._shown_here())
         self._launch(command, f"--- running {info.name} with {count} vehicle(s)"
                      + (f" of the design \"{design}\"" if design else "") + " ---")
 
@@ -99,10 +100,14 @@ class RunController:
             messagebox.showerror("MRRSimulator", why)
             return
         command = iarc_command(self.cfg.source, info.path, drones, settings.cameras_off.get(), size or None,
-                               project=info.project)
+                               project=info.project, shown_here=self._shown_here())
         self._launch(command, f"--- running {info.name} in IARC mode: {len(drones)} drone(s) of the design "
                               f"\"{IARC_DESIGN}\", one copy of the file each, at "
                               + ", ".join(f"{ip}:{port}" for _n, ip, port in drones) + " ---")
+
+    def _shown_here(self) -> bool:
+        """Will the Simulator panel show the simulator? Then the launcher opens no window of its own for it."""
+        return self.app.run_settings.show_sim.get() and self.cfg.unreal.windowed
 
     def _size_ok(self, size: str) -> bool:
         """Can the simulator window be `size` ("" is the configured size)? If not, says so."""

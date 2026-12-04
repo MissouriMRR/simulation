@@ -34,11 +34,9 @@ DROP_INDICATOR = "#3584e4"  # where a dragged tab will land (shown see-through)
 # --------------------------------------------------------------------------------------------- Simulator panel
 SIM_BACKGROUND = "#202020"  # behind the simulator shown inside the window
 SIM_NOTE = "#b0b0b0"        # the note shown there before the simulator appears
-FLYING_DOT = "#2ec27e"      # the dot that shows the free camera took the keyboard (green)
-OVERLAY_KEY = "#ff00ff"     # see-through in that dot's window (never shown)
 
 # ---------------------------------------------------------------------------------------------- Dark theme
-# The same names in the Dark theme of Edit > Preferences (OVERLAY_KEY is never changed)
+# The same names in the Dark theme of Edit > Preferences
 DARK_THEME = {
     "TEXT": "#e3e3e3", "MUTED": "#a2a2aa", "PLACEHOLDER": "#7a7a80", "SCRIPT": "#78aeed", "ERROR": "#ff7b72",
     "WARNING": "#ffa348", "OK": "#57e389",
@@ -46,5 +44,5 @@ DARK_THEME = {
     "SELECTION_TEXT": "#ffffff",
     "DRAG_GHOST": "#4d4420", "STATUS_BAR": "#232323",
     "TAB_STRIP": "#252525", "TAB_MARK": "#3584e4", "DROP_INDICATOR": "#3584e4",
-    "SIM_BACKGROUND": "#141414", "SIM_NOTE": "#9a9a9a", "FLYING_DOT": "#2ec27e",
+    "SIM_BACKGROUND": "#141414", "SIM_NOTE": "#9a9a9a",
 }

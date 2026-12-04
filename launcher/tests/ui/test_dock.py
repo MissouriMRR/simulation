@@ -49,7 +49,7 @@ class Dock(WindowTest):
         user32.GetParent.restype = wintypes.HWND
         user32.IsWindowVisible.argtypes = [wintypes.HWND]
         user32.DestroyWindow.argtypes = [wintypes.HWND]
-        frame = self.app.simulator.frame
+        frame = self.app.simulator.view
         self.dock.activate("simulator")
         self.settle()
         child = user32.CreateWindowExW(0, "STATIC", "stand-in for Unreal", 0x40000000 | 0x10000000, 0, 0, 200, 100,

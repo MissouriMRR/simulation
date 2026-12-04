@@ -52,10 +52,13 @@ def _launcher(config_file: Path, *args: str) -> list[str]:
 def build_run_command(
     config_file: Path, script: Path, vehicles: int, cameras_off: bool, resolution: str | None,
     project: Path | None = None, script_args: str = "", design: str | None = None, per_vehicle: bool = False,
-    home: str | None = None, copy_env: dict[str, list[str]] | None = None,
+    home: str | None = None, copy_env: dict[str, list[str]] | None = None, shown_here: bool = False,
 ) -> list[str]:
-    """The command of a simulation run: `mrrsim run <script>` with the options picked in Run settings."""
+    """The command of a simulation run: `mrrsim run <script>` with the options picked in Run settings. `shown_here`:
+    the Simulator panel shows the simulator, so the launcher opens no window of its own."""
     command = _launcher(config_file, "run", str(script), "--vehicles", str(vehicles))
+    if shown_here:
+        command.append("--no-sim-window")
     if project:
         command += ["--project", str(project)]
     if design:
@@ -110,12 +113,13 @@ def iarc_args(count: int) -> str:
 
 
 def iarc_command(config_file: Path, script: Path, drones: list[Drone], cameras_off: bool, resolution: str | None,
-                 project: Path | None = None) -> list[str]:
+                 project: Path | None = None, shown_here: bool = False) -> list[str]:
     """The command of the Run IARC button: `script` as IARC-10's flight code, one copy per drone, flying the IARC Drone
     from IARC_HOME; copy N reaches its SITL at drone N's IP."""
     return build_run_command(config_file, script, len(drones), cameras_off, resolution, project=project,
                              script_args=iarc_args(len(drones)), design=IARC_DESIGN, per_vehicle=True, home=IARC_HOME,
-                             copy_env={"SITL_MAVLINK_HOST": [ip for _number, ip, _port in drones]})
+                             copy_env={"SITL_MAVLINK_HOST": [ip for _number, ip, _port in drones]},
+                             shown_here=shown_here)
 
 
 def iarc_ports_problem(drones: list[Drone]) -> str | None:

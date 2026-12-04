@@ -27,8 +27,8 @@ class Appearance(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
 
-    def test_every_color_of_colors_py_can_be_changed_except_the_see_through_key(self):
-        palette = [n for n in vars(colors) if n.isupper() and n not in ("OVERLAY_KEY", "DARK_THEME")]
+    def test_every_color_of_colors_py_can_be_changed(self):
+        palette = [n for n in vars(colors) if n.isupper() and n != "DARK_THEME"]
         self.assertEqual(sorted(appearance.NAMES), sorted(palette))
         self.assertEqual(len(appearance.NAMES), len(set(appearance.NAMES)))  # each once
         self.assertEqual(appearance.DEFAULTS["ERROR"], "#c01c28")

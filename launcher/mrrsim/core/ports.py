@@ -34,7 +34,7 @@ BASE_MONITOR = 5763
 
 MAX_VEHICLES = 100
 
-# UDP: the scene loader takes the free camera's moves here (the Simulator tab sends them)
+# UDP: the scene loader takes the camera keys' messages here (ui/simulator/view.py sends them)
 FREECAM_PORT = 7300
 
 

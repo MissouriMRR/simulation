@@ -288,12 +288,22 @@ def _apply_home(
     return lat, lon, alt
 
 
-def _apply_window_options(cfg: config.Config, args: argparse.Namespace) -> None:
-    """--resolution and --fullscreen: the size and mode of the Unreal window."""
+def _sim_window_wanted(args: argparse.Namespace) -> bool:
+    """Is Unreal shown in the launcher's own simulator window (ui/simulator/sim_window.py)? Not when the GUI shows it,
+    nor without an Unreal started by this run, nor in a dry run, nor off Windows."""
+    from .ui.simulator import embed
+
+    return embed.available() and not (args.dry_run or args.no_unreal or args.no_sim_window)
+
+
+def _apply_window_options(cfg: config.Config, args: argparse.Namespace, sim_window: bool) -> bool:
+    """--resolution and --fullscreen: the size and mode of the Unreal window. In the simulator window Unreal always runs
+    in a window, and fullscreen is that window's; returns whether it is."""
     if args.resolution:
         _override_resolution(cfg, args.resolution)
-    if args.fullscreen:
-        cfg.unreal.windowed = False
+    fullscreen = args.fullscreen or not cfg.unreal.windowed
+    cfg.unreal.windowed = sim_window or not fullscreen
+    return fullscreen
 
 
 # === SCENE PREPARATION ========================================================
@@ -379,17 +389,20 @@ def _prepare_scene(
                     f"(receive them with mrrsim_camera.CameraReceiver)"
                 )
         return
-    if cameras and not pose and home is None:
-        if args.scene:
-            # the student's own scene is used as it is; doctor checks that it
-            # matches
-            return
-        if (
+    if cameras and not pose and home is None and (
+        # the student's own scene keeps its vehicles (doctor checks that they
+        # match), as does a configured scene that already has the right robots
+        args.scene
+        or (
             count > 1
             and (folder / current).is_file()
             and not scenecheck.check_scene(folder, current, count)
-        ):
-            return  # the configured scene already has the right robots
+        )
+    ):
+        cfg.scene.scene = scenegen.with_freecam(folder, current, window)
+        cfg.scene.freecam = True
+        print(f"generated {cfg.scene.scene}: {current} with the free camera")
+        return
     cfg.scene.scene = scenegen.generate(
         folder,
         current,
@@ -435,10 +448,15 @@ def _watch_stop_file(path: Path) -> None:
                 continue
             if stamp != last:
                 last = stamp
-                if not session.SHUTTING_DOWN.is_set():
-                    _thread.interrupt_main()
+                _stop_like_ctrl_c()
 
     threading.Thread(target=watch, name="stop-file", daemon=True).start()
+
+
+def _stop_like_ctrl_c() -> None:
+    """What Ctrl+C does, asked from another thread (the stop file, closing the simulator window)."""
+    if not session.SHUTTING_DOWN.is_set():
+        _thread.interrupt_main()
 
 
 # === COMMANDS: RUNNING ========================================================
@@ -451,7 +469,8 @@ def cmd_up(cfg: config.Config, args: argparse.Namespace) -> int:
     _apply_script_and_vehicles(cfg, args)
     pose = _apply_script_arguments(cfg, args)
     home = _apply_home(cfg, args)
-    _apply_window_options(cfg, args)
+    sim_window = _sim_window_wanted(args)
+    fullscreen = _apply_window_options(cfg, args, sim_window)
     cfg.validate()
     _prepare_scene(cfg, args, pose, home)
     want_script = not args.no_script
@@ -462,13 +481,23 @@ def cmd_up(cfg: config.Config, args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    window = None
+    if sim_window:
+        from .ui.simulator.sim_window import SimWindow
+
+        window = SimWindow(cfg, fullscreen, on_close=_stop_like_ctrl_c)
+        window.open()
     sess = session.Session(cfg, dry_run=args.dry_run)
-    return sess.up(
-        script=want_script,
-        keep=args.keep,
-        unreal=not args.no_unreal,
-        scene=not args.no_scene,
-    )
+    try:
+        return sess.up(
+            script=want_script,
+            keep=args.keep,
+            unreal=not args.no_unreal,
+            scene=not args.no_scene,
+        )
+    finally:
+        if window is not None:
+            window.close()
 
 
 def cmd_run(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -870,8 +899,11 @@ def _add_up_options(up: argparse.ArgumentParser, *, is_up: bool) -> None:
     up.add_argument(
         "--fullscreen",
         action="store_true",
-        help="fullscreen instead of the default window",
+        help="the simulator fills the screen instead of a window",
     )
+    up.add_argument(
+        "--no-sim-window", action="store_true", help=argparse.SUPPRESS
+    )  # the window shows the simulator in its Simulator panel
     if is_up:
         up.add_argument(
             "--script",

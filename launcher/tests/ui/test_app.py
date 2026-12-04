@@ -228,10 +228,10 @@ class Shared(WindowTest):
 
     def test_a_finished_run_gives_the_simulator_window_back(self):
         embedder = mock.Mock()
-        self.app.simulator.embedder = embedder
+        self.app.simulator.view.embedder = embedder
         self.app._finished(0)
         embedder.release.assert_called_once()
-        self.assertIsNone(self.app.simulator.embedder)
+        self.assertIsNone(self.app.simulator.view.embedder)
 
     def test_the_window_is_never_smaller_than_its_contents(self):
         self.root.update()

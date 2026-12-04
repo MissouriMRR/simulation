@@ -42,8 +42,8 @@ class Palette(unittest.TestCase):
         for name, value in palette().items():
             self.assertRegex(value, r"^#[0-9a-f]{6}$", name)
 
-    def test_the_dark_theme_has_every_color_but_the_see_through_key(self):
-        self.assertEqual(sorted(colors.DARK_THEME), sorted(n for n in palette() if n != "OVERLAY_KEY"))
+    def test_the_dark_theme_has_every_color(self):
+        self.assertEqual(sorted(colors.DARK_THEME), sorted(palette()))
         for name, value in colors.DARK_THEME.items():
             self.assertRegex(value, r"^#[0-9a-f]{6}$", name)
 

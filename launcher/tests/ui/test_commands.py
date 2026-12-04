@@ -36,6 +36,12 @@ class RunCommand(unittest.TestCase):
         command = commands.build_run_command(Path("c.toml"), Path("a.py"), 1, False, None)
         self.assertNotIn("--no-cameras", command)
         self.assertNotIn("--resolution", command)
+        self.assertNotIn("--no-sim-window", command)
+
+    def test_a_simulator_shown_in_the_window_gets_no_launcher_window(self):
+        for command in (commands.build_run_command(Path("c.toml"), Path("a.py"), 1, False, None, shown_here=True),
+                        commands.iarc_command(Path("c.toml"), Path("run.py"), DRONES, False, None, shown_here=True)):
+            self.assertTrue(cli.build_parser().parse_args(command[1:]).no_sim_window)
 
     def test_the_doctor_and_package_commands_can_be_stopped_too(self):
         self.assertEqual(commands.doctor_command(Path("c.toml")),

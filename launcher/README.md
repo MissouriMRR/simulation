@@ -32,12 +32,25 @@ Or install it into a venv: `pip install -e launcher` gives you an `mrrsim` comma
 | `mrrsim up` | start Unreal, load the scene, start SITL, run the script, shut down |
 | `mrrsim up --vehicles 2 --script takeoff_land_all.py` | 2 vehicles: a scene with one robot per vehicle is generated from the single-vehicle one (`--scene` to use your own; checked in preflight) |
 | `mrrsim up --no-cameras` | load a copy of the scene with every camera sensor disabled (opt-in; never automatic) |
-| `mrrsim up --resolution 960x540` | smaller Unreal window and render (also `[unreal] width/height`); `--fullscreen` for fullscreen |
+| `mrrsim up --resolution 960x540` | smaller Unreal window and render (also `[unreal] width/height`); `--fullscreen` makes the simulator window fill the screen |
 | `mrrsim wsl-config` | write the `[wsl] memory` / `processors` caps into `%USERPROFILE%\.wslconfig` (backup kept); apply with `wsl --shutdown` |
 | `mrrsim up --script my.py --keep` | a different script, leave the sim running afterwards |
 | `mrrsim wsl-config [--only-networking]` | write `networkingMode=mirrored` and the `[wsl]` memory / processor caps into `.wslconfig` (backup kept); `--only-networking` skips the caps |
 | `mrrsim up --no-script` | simulator only; connect your own tools to `tcp:127.0.0.1:5762` |
 | `mrrsim up --dry-run` | print every container command instead of running it |
+
+`mrrsim run` and `mrrsim up` show Unreal inside a window of their own, as the GUI's Simulator panel does; closing it
+stops the run, like Ctrl+C. The camera keys are the same in both, once the simulator is clicked:
+
+| Key | Camera |
+|---|---|
+| Tab / Shift+Tab | the next / previous of Free camera, Chase camera (behind the first drone; a run starts on it) and Drone camera (the first drone's own camera, skipped when it is not shown in the window) |
+| W A S D, Q / E | fly Free camera; down / up |
+| right mouse button held | turn Free camera |
+| scroll wheel, Ctrl held | Free camera's speed; faster while Ctrl is held |
+
+Free camera starts behind the drone each time. Every scene gets the free camera, a scene of your own (`--scene`) in a
+generated copy next to it.
 | `mrrsim status` | processes, containers, and a live heartbeat check per vehicle |
 | `mrrsim logs [name] [-f]` | `launcher`, `unreal`, `scene`, `sitl-0`, `script` of the latest session |
 | `mrrsim down` | stop anything a crashed run left behind |
@@ -96,7 +109,7 @@ Everything is in the `mrrsim` package (`launcher/mrrsim/`), grouped by what it i
 | `ui/preferences/` | Edit > Preferences: the window's colors and their file, `Documents\MRRSimulator\colors.json`, and the themes (Light, Dark, and those made with "Create theme...", kept in `themes.json`) (`appearance.py`; without the files, the colors of `ui/common/colors.py`, which are Light), and the window that changes them (`preferences_window.py`) |
 | `ui/run/` | the Scripts panel (`scripts_panel.py`), Run settings (`run_settings.py`), the toolbar (`toolbar.py`), what its buttons do (`run_controller.py`), and the commands they send and the answers they read (`commands.py`) |
 | `ui/vehicles/vehicle_tab.py` | the Vehicles panel (a form made from the catalog) |
-| `ui/simulator/` | the Simulator panel (`simulator_panel.py`), Unreal's window embedding (`embed.py`) and the free camera (`freecam.py`) |
+| `ui/simulator/` | the simulator with the camera keys (`view.py`), shown in the Simulator panel (`simulator_panel.py`) and in the command line's window (`sim_window.py`); Unreal's window embedding (`embed.py`) and flying the free camera (`freecam.py`) |
 | `ui/common/` | what the panels share: `launcher_process.py` (the process the window runs), `output.py` (the Console), `values.py` (value boxes), `files.py`, `colors.py` (every color), `theme.py` (draws the widgets in a theme's colors when they aren't Light's), `menubar.py` (the menu bar and menus drawn in those colors) |
 
 The window runs `mrrsim run ...` as a background process and shows its output; it never starts the simulator itself.

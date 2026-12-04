@@ -251,7 +251,8 @@ class RunController(WindowTest):
             self.run.run_iarc()
         drones = run_module.iarc_drones(info.project)
         self.assertEqual(started, [run_module.iarc_command(self.cfg.source, info.path, drones, True,
-                                                           self.settings.resolution.get(), project=info.project)])
+                                                           self.settings.resolution.get(), project=info.project,
+                                                           shown_here=True)])  # in the Simulator panel
         self.assertIn('in IARC mode: 4 drone(s) of the design "IARC Drone"', self.text())
         self.assertIn("127.0.0.4:5004", self.text())
         self.assertIn("IARC Drone", self.app.library.names())      # the shipped design was copied in

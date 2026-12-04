@@ -19,9 +19,7 @@ from ..common import colors
 FORMAT = 1  # the version written in the files; another version is not read
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 LIGHT, DARK = "Light", "Dark"
-# the colors that can be changed, as the Preferences window groups them: (group, [(name in colors.py, what it colors)]).
-# OVERLAY_KEY is left out: it is the see-through key of the free camera's dot, never seen, and changing it could hide
-# the dot.
+# the colors that can be changed, as the Preferences window groups them: (group, [(name in colors.py, what it colors)])
 SECTIONS = [
     ("Text", [
         ("TEXT", "Text in fields, lists, the Console and the value boxes"),
@@ -50,7 +48,6 @@ SECTIONS = [
     ("Simulator panel", [
         ("SIM_BACKGROUND", "Behind the simulator shown inside the window"),
         ("SIM_NOTE", "The note shown there before the simulator appears"),
-        ("FLYING_DOT", "The dot that shows the free camera has the keyboard"),
     ]),
 ]
 NAMES = [name for _group, rows in SECTIONS for name, _label in rows]
