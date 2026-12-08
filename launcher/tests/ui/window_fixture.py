@@ -18,18 +18,17 @@ NEEDS_GUI = "set MRRSIM_GUI_TESTS=1 (and run on a hidden desktop) to test the re
 
 
 class WindowTest(unittest.TestCase):
-    """`self.app` is a new window for each test; `self.tmp` holds its folders (`mine` is the student's scripts)."""
+    """`self.app` is a new window for each test; `self.tmp` holds its folders."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
-        self.mine = self.tmp / "mine"
-        patches = mock.patch.dict("os.environ", {"MRRSIM_USER_SCRIPTS": str(self.mine), "MRRSIM_DATA_DIR": str(self.tmp / "data"),
+        patches = mock.patch.dict("os.environ", {"MRRSIM_DATA_DIR": str(self.tmp / "data"),
                                                  "MRRSIM_VEHICLES_DIR": str(self.tmp / "vehicles")})
         patches.start()
         self.addCleanup(patches.stop)
-        self.workdir = self.tmp / "work"  # projects.json and layout.json are written here
+        self.workdir = self.tmp / "work"  # scripts.json and layout.json are written here
         wd = mock.patch.object(paths, "work_dir", return_value=self.workdir)
         wd.start()
         self.addCleanup(wd.stop)

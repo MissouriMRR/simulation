@@ -110,35 +110,24 @@ class LightImage(unittest.TestCase):
 
 
 class Discover(unittest.TestCase):
-    def test_groups_order_and_filtering(self):
-        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
-            mine, examples = Path(a), Path(b)
-            write(mine, "zeta.py", "")
-            write(mine, "Alpha.py", "")
-            write(mine, "_helper.py", "")
-            write(mine, "notes.txt", "")
-            write(examples, "demo.py", "")
-            found = scripts.discover(mine, examples)
-            self.assertEqual([(i.name, i.group) for i in found],
-                             [("Alpha.py", "mine"), ("zeta.py", "mine"), ("demo.py", "examples")])
+    def test_order_and_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            examples = Path(tmp)
+            write(examples, "zeta.py", "")
+            write(examples, "Alpha.py", "")
+            write(examples, "_helper.py", "")
+            write(examples, "notes.txt", "")
+            found = scripts.discover(examples)
+            self.assertEqual([(i.name, i.group) for i in found], [("Alpha.py", "examples"), ("zeta.py", "examples")])
 
     def test_a_folder_named_like_a_script_is_not_a_script(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "folder.py").mkdir()
             write(Path(tmp), "real.py", "")
-            self.assertEqual([i.name for i in scripts.discover(Path(tmp), None)], ["real.py"])
+            self.assertEqual([i.name for i in scripts.discover(Path(tmp))], ["real.py"])
 
-    def test_missing_folders_are_fine(self):
-        self.assertEqual(scripts.discover(Path("Z:/nope"), None), [])
-
-    def test_copy_never_overwrites(self):
-        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
-            source = write(Path(b), "demo.py", "print('x')\n")
-            info = scripts.describe(source, scripts.EXAMPLES)
-            mine = Path(a) / "scripts"  # does not exist yet
-            names = [scripts.copy_to(info, mine).name for _ in range(3)]
-            self.assertEqual(names, ["demo.py", "demo_copy.py", "demo_copy2.py"])
-            self.assertEqual((mine / "demo_copy.py").read_text(), "print('x')\n")
+    def test_a_missing_folder_is_fine(self):
+        self.assertEqual(scripts.discover(Path("Z:/nope")), [])
 
 
 class RunCommandChoices(unittest.TestCase):

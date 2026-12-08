@@ -1,12 +1,14 @@
 """Project folders: a student's existing codebase, run from the window without copying anything.
 
-A project is a folder the student added in the window. The files offered to run are the ones with an
+In the window the student chooses a project's root folder, ticks the files of it to run and names each one; they are
+listed under a group of the project's own, which the student can rename. The files offered are the ones with an
 `if __name__ == "__main__":` block, at any depth, plus every file in the project's top folder (a project with neither
 offers all of its files). When one is run, the whole project folder is what the script container sees (read-only,
 as /work, and on the import path), so `import mylib` finds the project's own modules and packages
 wherever the entry file sits. Nothing is run or imported here; files are only parsed.
 
-The list of project folders is remembered in Documents\\MRRSimulator\\projects.json.
+The groups are remembered in Documents\\MRRSimulator\\scripts.json. The project folders of earlier versions
+(projects.json) become groups while there is no scripts.json yet.
 """
 from __future__ import annotations
 
@@ -26,14 +28,37 @@ SKIP_DIRS = {"venv", "env", "site-packages", "node_modules", "build", "dist", "h
 NOT_ENTRIES = {"setup.py", "conftest.py"}
 
 
+@dataclass
+class Picked:
+    """A file of a group's project, under the name the student gave it."""
+
+    name: str
+    file: str  # relative to the project's root folder, with forward slashes
+
+
+@dataclass
+class Group:
+    """A project's root folder and the files picked from it."""
+
+    name: str
+    root: Path
+    scripts: list[Picked]
+
+
+def list_file() -> Path:
+    """The file the groups are remembered in (MRRSIM_SCRIPT_LIST_FILE changes it, for tests)."""
+    override = os.environ.get("MRRSIM_SCRIPT_LIST_FILE")
+    return Path(override) if override else paths.work_dir() / "scripts.json"
+
+
 def store_file() -> Path:
-    """The file the project folders are remembered in (MRRSIM_PROJECTS_FILE changes it, for tests)."""
+    """The file earlier versions remembered the project folders in (MRRSIM_PROJECTS_FILE changes it, for tests)."""
     override = os.environ.get("MRRSIM_PROJECTS_FILE")
     return Path(override) if override else paths.work_dir() / "projects.json"
 
 
-def load() -> list[Path]:
-    """The remembered project folders, in the order they were added. A file that is missing or is not what is
+def _old_folders() -> list[Path]:
+    """The project folders of projects.json, in the order they were added. A file that is missing or is not what is
     expected counts as empty."""
     try:
         data = json.loads(store_file().read_text(encoding="utf-8-sig"))
@@ -45,31 +70,64 @@ def load() -> list[Path]:
     return [Path(p) for p in items if isinstance(p, str) and p.strip()]
 
 
-def _save(folders: list[Path]) -> None:
-    target = store_file()
+def default_names(files: list[str]) -> list[str]:
+    """The name each file starts with: its name without .py, or its path in the project when another file of the list
+    has the same name."""
+    stems = [Path(f).stem for f in files]
+    return [stem if stems.count(stem) == 1 else f.removesuffix(".py") for stem, f in zip(stems, files)]
+
+
+def _converted() -> list[Group]:
+    """projects.json as groups: each folder that is still there, with the files it offered to run."""
+    groups = []
+    for folder in _old_folders():
+        files = [info.name for info in scan(folder).entries] if folder.is_dir() else []
+        if files:
+            groups.append(Group(folder.name, folder, [Picked(n, f) for n, f in zip(default_names(files), files)]))
+    return groups
+
+
+def load() -> list[Group]:
+    """The groups, in the order they were added. Without a scripts.json, projects.json is converted (and saved). A
+    damaged file counts as empty, and so do the entries of it that are not what is expected."""
+    try:
+        data = json.loads(list_file().read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        groups = _converted()
+        if groups:
+            try:
+                save(groups)
+            except OSError:
+                pass  # converted again next time
+        return groups
+    except (OSError, ValueError):
+        return []
+    items = data.get("groups") if isinstance(data, dict) and data.get("version") == 1 else None
+    groups = []
+    for item in items if isinstance(items, list) else []:
+        if not (isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("root"), str)
+                and isinstance(item.get("scripts"), list)):
+            continue
+        picked = [Picked(s["name"], s["file"]) for s in item["scripts"]
+                  if isinstance(s, dict) and isinstance(s.get("name"), str) and isinstance(s.get("file"), str)]
+        if picked:
+            groups.append(Group(item["name"], Path(item["root"]), picked))
+    return groups
+
+
+def save(groups: list[Group]) -> None:
+    """Remember the groups (a group with no scripts is left out)."""
+    target = list_file()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps({"projects": [str(p) for p in folders]}, indent=2) + "\n", encoding="utf-8")
+    data = {"version": 1, "groups": [{"name": g.name, "root": str(g.root),
+                                      "scripts": [{"name": p.name, "file": p.file} for p in g.scripts]}
+                                     for g in groups if g.scripts]}
+    target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def same_folder(a: Path, b: Path) -> bool:
     """Do the two paths name the same folder (ignoring how they are written: case on Windows, `..`, a trailing slash)?"""
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
-
-
-def add(folder: Path) -> Path:
-    """Remember a project folder (once). Returns the folder as stored."""
-    folder = Path(os.path.abspath(folder))
-    if not folder.is_dir():
-        raise NotADirectoryError(f"{folder} is not a folder")
-    known = load()
-    if not any(same_folder(folder, k) for k in known):
-        _save(known + [folder])
-    return folder
-
-
-def remove(folder: Path) -> None:
-    """Forget a project folder. The folder and its files are not touched."""
-    _save([k for k in load() if not same_folder(k, folder)])
 
 
 def contains(root: Path, path: Path) -> bool:

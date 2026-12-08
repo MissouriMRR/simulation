@@ -539,13 +539,12 @@ def cmd_doctor(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def cmd_scripts(cfg: config.Config, args: argparse.Namespace) -> int:
-    """`mrrsim scripts`: list your scripts, the examples and the project
-    folders, with what each one needs."""
-    found = scripts.discover(paths.user_scripts_dir(), cfg.scripts.dir)
-    print(f"your scripts:  {paths.user_scripts_dir()}")
+    """`mrrsim scripts`: list the examples and the scripts picked from project
+    folders in the window, by group, with what each one needs."""
+    found = scripts.discover(cfg.scripts.dir)
     print(f"examples:      {cfg.scripts.dir}\n")
     if not found:
-        print("no scripts found")
+        print("no examples found")
     for info in found:
         notes = [
             n
@@ -556,19 +555,16 @@ def cmd_scripts(cfg: config.Config, args: argparse.Namespace) -> int:
             )
             if n
         ]
-        label = "mine    " if info.group == scripts.MINE else "example "
         extra = "  [" + ", ".join(notes) + "]" if notes else ""
-        print(f"  {label}{info.name:28} {info.description[:60]}{extra}")
-    for folder in projects.load():
-        print(f"\nproject {folder}")
-        if not folder.is_dir():
+        print(f"  {info.name:28} {info.description[:60]}{extra}")
+    for group in projects.load():
+        print(f"\n{group.name}  ({group.root})")
+        if not group.root.is_dir():
             print("  (folder not found)")
             continue
-        scan = projects.scan(folder)
-        for info in scan.entries:
-            print(f"  {info.name:40} {info.description[:50]}")
-        if not scan.entries:
-            print("  no Python files")
+        for picked in group.scripts:
+            missing = "" if (group.root / picked.file).is_file() else "  (file not found)"
+            print(f"  {picked.file:40} {picked.name}{missing}")
     print(
         "\nrun one with:  mrrsim run <name>"
         "\n               mrrsim run <file> --project <folder>    (a file of "

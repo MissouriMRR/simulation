@@ -26,11 +26,11 @@ class RunSettings(WindowTest):
         self.assertEqual(int(self.settings.vehicles.get()), 2)
         self.assertIn("2 vehicle", self.settings.notes.cget("text"))
 
-    def test_nothing_selected_says_where_scripts_go(self):
+    def test_nothing_selected_says_how_to_list_scripts(self):
         self.app.scripts.tree.selection_set(())
         self.root.update()
         self.assertEqual(self.settings.title_label.cget("text"), "No script selected")
-        self.assertIn(str(self.mine), self.settings.details.cget("text"))
+        self.assertIn("Add from a project...", self.settings.details.cget("text"))
         self.assertEqual(self.settings.script_args.get(), "")
 
     def test_the_vehicle_choice_is_the_librarys_selection(self):

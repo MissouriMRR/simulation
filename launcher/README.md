@@ -21,9 +21,9 @@ Or install it into a venv: `pip install -e launcher` gives you an `mrrsim` comma
 | `mrrsim images list` | which images exist |
 | `mrrsim images test` | offline smoke test of each image: SITL starts, DroneKit/pymavlink and the Project AirSim client import |
 | `mrrsim gui` | open the window: pick a script, set vehicles / cameras / window size, Run (or Run IARC: the file as IARC-10's flight code, one drone per `drones_in_mission` entry of its `mission_config.json`, at the Huntsville field) and Stop (installed as `MRRSimulatorGUI.exe`) |
-| `mrrsim scripts` | list your scripts (`Documents\MRRSimulator\scripts`) and the examples |
+| `mrrsim scripts` | list the examples and the scripts picked from your projects in the window, by group |
 | `mrrsim run takeoff_land.py` | run one script (a name from `scripts`, or a path); picks the right image and vehicle count from the file |
-| `mrrsim run flight\mission.py --project C:\code\proj` | run a file of an existing project folder: the whole folder is mounted at `/work` and importable, whatever depth the file is at (the window's **Add project folder...**) |
+| `mrrsim run flight\mission.py --project C:\code\proj` | run a file of an existing project folder: the whole folder is mounted at `/work` and importable, whatever depth the file is at (the window's **Add from a project...**: choose the project's root folder, tick its files and name each one) |
 | `mrrsim run fly.py --project C:\code\proj --vehicles 4 --per-vehicle` | for a program that flies ONE vehicle and takes its number as `-i N`: start one copy per vehicle (`containers/script/mrrsim_fleet.py`), output shown as `[drone N] ...` |
 | `mrrsim pip install tqdm` | install Python packages the script images lack into `Documents\MRRSimulator\packages` (needs the internet once; also `pip remove NAME`, `pip list`, `pip reset`) |
 | `mrrsim designs` | list your vehicle designs (made in the Vehicle window: View > Vehicle) and the provided vehicle |
@@ -100,14 +100,14 @@ Everything is in the `mrrsim` package (`launcher/mrrsim/`), grouped by what it i
 | `scene/poseargs.py` | `--position`/`--rotation`/`--vehicle-pose` in the script arguments: where the vehicles spawn |
 | `scene/camerastream.py` | the camera's "stream pictures to the script (UDP)" setting: which streams a design asks for, and removing the setting from the robot configs the simulator reads |
 | `userscripts/scripts.py` | finds student scripts and reads what they need (imports `projectairsim` -> airsim image; `# mrrsim: vehicles=2`) |
-| `userscripts/projects.py` | the remembered project folders (`Documents\MRRSimulator\projects.json`) and the scan that lists their runnable files |
+| `userscripts/projects.py` | the scripts picked from project folders, by group (`Documents\MRRSimulator\scripts.json`; an older `projects.json` is converted), and the scan that lists a project's runnable files |
 | `userscripts/pipinstall.py` | `mrrsim pip install`: runs pip in the script image into one folder and import-tests the result |
 | `designs/vehicle_schema.py` | the catalog of every Project AirSim robot-config setting (types, ranges, defaults, help, where docs and code disagree) |
 | `designs/vehicle_design.py` | a vehicle design as blocks: add/remove/rename with references, undo, validation, and the folder of saved designs |
 | `ui/app.py` | the window shell: Tk window, fonts, menu, toolbar, status bar, the panels, the launcher process, and what the panels share |
 | `ui/dock/` | the dockable panels: the layout as data (`model.py`), its file (`store.py`), the areas, tabs and dragging (`dock.py`) |
 | `ui/preferences/` | Edit > Preferences: the window's colors and their file, `Documents\MRRSimulator\colors.json`, and the themes (Light, Dark, and those made with "Create theme...", kept in `themes.json`) (`appearance.py`; without the files, the colors of `ui/common/colors.py`, which are Light), and the window that changes them (`preferences_window.py`) |
-| `ui/run/` | the Scripts panel (`scripts_panel.py`), Run settings (`run_settings.py`), the toolbar (`toolbar.py`), what its buttons do (`run_controller.py`), and the commands they send and the answers they read (`commands.py`) |
+| `ui/run/` | the Scripts panel (`scripts_panel.py`) and its checklist of a project's files (`script_picker.py`), Run settings (`run_settings.py`), the toolbar (`toolbar.py`), what its buttons do (`run_controller.py`), and the commands they send and the answers they read (`commands.py`) |
 | `ui/vehicles/` | the Vehicle window (`vehicle_window.py`, View > Vehicle) and the designer in it (`vehicle_tab.py`: the parts tree, the settings form made from the catalog, the problems), its wireframe 3D model (`model3d.py`, drawn by `view3d.py`) and the tiles of the Parts panel (`parts_grid.py`) |
 | `ui/simulator/` | the simulator with the camera keys (`view.py`), shown in the Simulator panel (`simulator_panel.py`) and in the command line's window (`sim_window.py`); Unreal's window embedding (`embed.py`) and flying the free camera (`freecam.py`) |
 | `ui/common/` | what the panels share: `launcher_process.py` (the process the window runs), `output.py` (the Console), `values.py` (value boxes), `files.py`, `colors.py` (every color), `theme.py` (draws the widgets in a theme's colors when they aren't Light's), `menubar.py` (the menu bar and menus drawn in those colors), `panels.py` (the tab strip of a panel, shared by the dock and the Vehicle window) |

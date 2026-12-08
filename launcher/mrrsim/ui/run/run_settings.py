@@ -5,12 +5,10 @@ The toolbar's Run reads the options from here (run_controller.py); Run IARC read
 from __future__ import annotations
 
 import tkinter as tk
-from pathlib import Path
 from tkinter import ttk
 
-from ...core import paths
 from ...designs import vehicle_design
-from ...userscripts import scripts
+from ...userscripts import projects, scripts
 from ..common import colors
 from ..simulator import embed
 from .commands import MAX_VEHICLES, PROVIDED_CHOICE, RESOLUTIONS
@@ -78,19 +76,19 @@ class RunSettings(ttk.Frame):
         self.bind("<Configure>", lambda e: [w.configure(wraplength=max(px(240), e.width - px(40)))
                                              for w in (self.details, self.notes)])
 
-    def show(self, info: scripts.ScriptInfo | None, project: Path | None) -> None:
-        """Show the selected script, a project's heading (`info` None, `project` set), or nothing."""
+    def show(self, info: scripts.ScriptInfo | None, group: projects.Group | None) -> None:
+        """Show the selected script, a group's heading or missing file (`info` None, `group` set), or nothing."""
         if info is None:
             self.script_args.set("")
-        if info is None and project is not None:  # a project's heading
-            self.title_label.configure(text=f"Project: {project.name}")
-            self.details.configure(text="Pick a file of the project to run it. The whole folder is available "
+        if info is None and group is not None:
+            self.title_label.configure(text=group.name)
+            self.details.configure(text="Pick a script of the project to run it. The whole folder is available "
                                         "to the script, so its imports work.")
-            self.notes.configure(text=f"Folder: {project}" + ("" if project.is_dir() else "\nThis folder was not found."))
+            self.notes.configure(text=f"Folder: {group.root}" + ("" if group.root.is_dir() else "\nThis folder was not found."))
             return
         if info is None:
             self.title_label.configure(text="No script selected")
-            self.details.configure(text=f"Put your .py files in:\n{paths.user_scripts_dir()}")
+            self.details.configure(text="Pick an example, or list your project's scripts with Add from a project...")
             self.notes.configure(text="")
             return
         notes = []

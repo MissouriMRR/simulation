@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -27,7 +28,9 @@ class Base(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
         self.store = self.tmp / "projects.json"
-        patch = mock.patch.dict("os.environ", {"MRRSIM_PROJECTS_FILE": str(self.store)})
+        self.list = self.tmp / "scripts.json"
+        patch = mock.patch.dict("os.environ", {"MRRSIM_PROJECTS_FILE": str(self.store),
+                                               "MRRSIM_SCRIPT_LIST_FILE": str(self.list)})
         patch.start()
         self.addCleanup(patch.stop)
         self.project = self.tmp / "codebase"
@@ -35,47 +38,62 @@ class Base(unittest.TestCase):
 
 
 class Store(Base):
-    def test_added_projects_are_remembered_once(self):
-        projects.add(self.project)
-        projects.add(self.project)
-        self.assertEqual(projects.load(), [self.project])
+    def test_saved_groups_come_back_in_order(self):
+        groups = [projects.Group("IARC", self.project, [projects.Picked("Full mission", "main.py"),
+                                                        projects.Picked("Waypoints", "tests/waypoints.py")]),
+                  projects.Group("Other", self.tmp / "other", [projects.Picked("go", "go.py")])]
+        projects.save(groups)
+        self.assertEqual(projects.load(), groups)
 
-    def test_remove_forgets_the_project_but_not_its_files(self):
-        keep = write(self.project, "main.py")
-        projects.add(self.project)
-        projects.remove(self.project)
-        self.assertEqual(projects.load(), [])
-        self.assertTrue(keep.is_file())
-
-    def test_a_missing_or_damaged_store_is_an_empty_list(self):
-        self.assertEqual(projects.load(), [])
-        self.store.write_text("{not json", encoding="utf-8")
-        self.assertEqual(projects.load(), [])
-        self.store.write_text('{"projects": [3, "", null]}', encoding="utf-8")
+    def test_a_group_with_no_scripts_is_not_saved(self):
+        projects.save([projects.Group("Empty", self.project, [])])
         self.assertEqual(projects.load(), [])
 
-    def test_a_store_of_the_wrong_shape_is_an_empty_list_not_a_crash(self):
-        for text in ("[]", "5", "null", "{}", '{"projects": 5}', '{"projects": null}', '{"projects": "abc"}',
-                     '{"projects": {"a": 1}}'):
-            self.store.write_text(text, encoding="utf-8")
+    def test_a_damaged_list_is_empty(self):
+        for text in ("{not json", "[]", "5", "null", "{}", '{"version": 2, "groups": []}', '{"version": 1, "groups": 5}'):
+            self.list.write_text(text, encoding="utf-8")
             self.assertEqual(projects.load(), [], text)
-        self.store.write_text('{"projects": ["C:/x", 7, ""]}', encoding="utf-8")
-        self.assertEqual(projects.load(), [Path("C:/x")])
 
-    def test_adding_something_that_is_not_a_folder_is_refused(self):
-        with self.assertRaises(NotADirectoryError):
-            projects.add(self.tmp / "nope")
+    def test_entries_of_the_wrong_shape_are_left_out(self):
+        self.list.write_text(json.dumps({"version": 1, "groups": [
+            7, {"name": "No root", "scripts": []}, {"name": 3, "root": "C:/x", "scripts": []},
+            {"name": "Kept", "root": "C:/x", "scripts": [{"name": "a", "file": "a.py"}, {"name": 1, "file": "b.py"}, "c"]},
+            {"name": "Nothing left", "root": "C:/y", "scripts": [{"file": "d.py"}]}]}), encoding="utf-8")
+        self.assertEqual(projects.load(), [projects.Group("Kept", Path("C:/x"), [projects.Picked("a", "a.py")])])
+
+    def test_project_folders_of_earlier_versions_become_groups_once(self):
+        write(self.project, "main.py", GUARD)
+        write(self.project, "flight/mission.py", GUARD)
+        write(self.project, "flight/helpers.py")
+        self.store.write_text(json.dumps({"projects": [str(self.project), str(self.tmp / "gone")]}), encoding="utf-8")
+        expected = [projects.Group("codebase", self.project, [projects.Picked("main", "main.py"),
+                                                              projects.Picked("mission", "flight/mission.py")])]
+        self.assertEqual(projects.load(), expected)  # a folder that is gone is left out
+        self.assertTrue(self.list.is_file())
+        self.store.write_text(json.dumps({"projects": [str(self.tmp)]}), encoding="utf-8")
+        self.assertEqual(projects.load(), expected)  # converted once: scripts.json is what counts now
+
+    def test_mrrsim_scripts_lists_the_groups_with_their_files_and_names(self):
+        write(self.project, "main.py")
+        projects.save([projects.Group("IARC", self.project, [projects.Picked("Full mission", "main.py"),
+                                                             projects.Picked("Gone", "old.py")])])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.cmd_scripts(config.load(paths.repo_root() / "config" / "mrrsim.toml"), None)
+        text = out.getvalue()
+        self.assertIn(f"IARC  ({self.project})", text)
+        self.assertRegex(text, r"main\.py +Full mission\n")
+        self.assertRegex(text, r"old\.py +Gone  \(file not found\)")
+        self.assertIn("takeoff_land.py", text)
+
+    def test_default_names_are_file_names_unless_two_are_the_same(self):
+        self.assertEqual(projects.default_names(["main.py", "a/run.py", "b/run.py", "tools/fly.py"]),
+                         ["main", "a/run", "b/run", "fly"])
 
     def test_same_folder_ignores_how_the_path_is_written(self):
         self.assertTrue(projects.same_folder(self.project, self.project / "."))
         self.assertTrue(projects.same_folder(self.project, self.project / "sub" / ".."))
         self.assertFalse(projects.same_folder(self.project, self.tmp / "codebase2"))
-
-    @unittest.skipUnless(os.name == "nt", "Windows paths do not care about letter case")
-    def test_the_same_folder_in_another_letter_case_is_remembered_once(self):
-        projects.add(self.project)
-        projects.add(Path(str(self.project).swapcase()))
-        self.assertEqual(len(projects.load()), 1)
 
     def test_a_project_is_listed_by_its_path_inside_the_folder(self):
         self.assertEqual(projects.relative_name(self.project, self.project / "a" / "b.py"), "a/b.py")
