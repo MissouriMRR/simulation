@@ -1,9 +1,5 @@
-"""The Vehicles tab: design the vehicle that flies in the simulator.
-
-Left: your saved designs (and the provided, read-only vehicles) and the parts palette. Middle: the vehicle being
-built, as a tree: its controller, its links with the sensors and actuators attached to each, its joints. Right: the
-settings of the selected part, a form made from the settings catalog (vehicle_schema.py), so every setting
-Project AirSim reads is there. Below: the problems found, the resulting JSON, and a raw JSON editor.
+"""The vehicle designer: design the vehicle that flies in the simulator. It is the content of the Vehicle window
+(vehicle_window.py, View > Vehicle).
 
 All logic that is not about widgets lives in vehicle_design.py (blocks, validation, saving) and is tested without a
 window; this module only shows it and passes edits on. The window tests drive it through `commit_field`, `add_part`,
@@ -20,13 +16,13 @@ from typing import Callable
 
 from ...designs import vehicle_design as vd
 from ...designs import vehicle_schema as vs
-from ...scene import scenecheck
-from ..common import colors
-from ..common.files import open_folder, show_file
+from ..common import colors, splits
+from ..common.panels import Panel
+from ..dock import model
+from .parts_grid import PartsGrid
+from .view3d import ModelView
 
 PROVIDED_GROUP, MINE_GROUP = "Provided vehicles (read-only)", "My designs"
-COPY_JSON_TEXT = "Copy settings (JSON)"
-COPIED_MS = 1800  # how long the copy button says "Copied to the clipboard"
 
 
 @dataclass
@@ -57,7 +53,8 @@ def row_template(setting: vs.Setting) -> dict:
 
 
 class VehiclesTab(ttk.Frame):
-    """The Vehicles tab: the design chooser, the parts palette, the vehicle tree, the settings form and the problems."""
+    """The vehicle designer: the design chooser, the vehicle tree, the 3D view, the settings form, the parts and the
+    problems."""
 
     def __init__(self, parent: tk.Misc, app, library: vd.Library,
                  on_selection_changed: Callable[[], None] | None = None) -> None:
@@ -72,95 +69,72 @@ class VehiclesTab(ttk.Frame):
         self._block_items: dict[str, vd.BlockRef] = {}
         self._ref_items: dict[vd.BlockRef, str] = {}
         self._design_choices: list[tuple[str, str, str | Path]] = []
-        self._part_items: dict[str, vs.BlockType] = {}
-        self._drag: vs.BlockType | None = None
+        self._drag: vs.BlockType | None = None   # the part tile being dragged
         self._ghost: tk.Label | None = None
         self._building = False
         self._found: list[vd.Issue] = []                     # what the last validation of the design found
         self._error_paths: set[tuple[vd.BlockRef, tuple]] = set()  # (block, setting path) of each error in it
         self._form_note: tk.Label | None = None             # the description at the top of the form
-        self._copied_timer: str | None = None               # the copy button's "Copied" timer, while it runs
+        self._form_of: tuple = (None, None)                  # (design, block) the form was last drawn for
+        self._collapsed: set[str] = set()                    # the categories collapsed on that block
+        self.categories: dict[str, ttk.Frame] = {}           # the heading of each category in the form, by title
         self._build()
-        self.bind("<Destroy>", self._on_destroy, add="+")
         self.refresh_designs()
         self._update_state()
         self._open_initial()
 
     # ------------------------------------------------------------------------------------------ layout
     def _build(self) -> None:
-        """The widgets: the top bar, the three panes (parts, vehicle, settings) and the problems / JSON notebook
-        below."""
-        px = self.px
-        gap = px(10)
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
+        """Laid out like the main window, at its panels' starting sizes: the Vehicle panel (the tree) on the left,
+        Settings on the right, and between them the 3D view, with the design bar floating over its top, above the Parts
+        and Problems tabs."""
+        px, font = self.px, self.app.font
+        sizes = model.default_sizes(self.app.scale)
+        outer = ttk.PanedWindow(self, orient="horizontal")
+        outer.pack(fill="both", expand=True)
+        middle = ttk.PanedWindow(outer, orient="vertical")
+        left, right = self._area(outer, width=sizes["left"]), self._area(outer, width=sizes["right"])
+        center, bottom = tk.Frame(middle, width=1, height=1), self._area(middle, height=sizes["bottom"])
+        outer.add(left, weight=0)
+        outer.add(middle, weight=1)
+        outer.add(right, weight=0)
+        middle.add(center, weight=1)
+        middle.add(bottom, weight=0)
+        for split in (outer, middle):
+            splits.resize_on_release(split, px)
 
-        # ---- top bar: which design, and what to do with it
-        bar = ttk.Frame(self, padding=(gap, gap, gap, 0))
-        bar.grid(row=0, column=0, sticky="ew")
+        # ---- the 3D view, with the design bar floating over it
+        self.view = ModelView(center, px, on_pick=lambda key: self.select_block(vd.BlockRef(*key)))
+        self.view.pack(fill="both", expand=True)
+        self._modeled: vd.Design | None = None  # the design the 3D view was framed for
+        bar = ttk.Frame(center, padding=px(8))
+        bar.place(x=px(8), y=px(8), relwidth=1, width=-px(16))
         bar.columnconfigure(1, weight=1)
         ttk.Label(bar, text="Design", font=self.app.font_bold).grid(row=0, column=0, padx=(0, px(8)))
-        self.design_combo = ttk.Combobox(bar, state="readonly", values=[])
+        self.design_combo = ttk.Combobox(bar, state="readonly", values=[], width=28)
         self.design_combo.grid(row=0, column=1, sticky="ew", ipady=px(3))
         self.design_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_design_selected())
         actions = ttk.Frame(bar)
         actions.grid(row=0, column=2, padx=(px(10), 0))
-        self.new_button = ttk.Button(actions, text="New...", command=self.new_design, style="Small.TButton")
-        self.new_button.grid(row=0, column=0, padx=(0, px(4)))
-        self.duplicate_button = ttk.Button(actions, text="Duplicate...", command=self.duplicate_design, style="Small.TButton")
-        self.duplicate_button.grid(row=0, column=1, padx=px(4))
-        self.rename_button = ttk.Button(actions, text="Rename...", command=self.rename_design, style="Small.TButton")
-        self.rename_button.grid(row=0, column=2, padx=px(4))
-        self.delete_button = ttk.Button(actions, text="Delete...", command=self.delete_design, style="Small.TButton")
-        self.delete_button.grid(row=0, column=3, padx=px(4))
-        self.use_button = ttk.Button(actions, text="Use when running", command=self.use_for_runs, style="Small.TButton")
-        self.use_button.grid(row=0, column=4, padx=(px(10), 0))
-        self.copy_json_button = ttk.Button(actions, text=COPY_JSON_TEXT, command=self.copy_settings, style="Small.TButton")
-        self.copy_json_button.grid(row=1, column=0, columnspan=2, sticky="ew", padx=(0, px(4)), pady=(px(4), 0))
-        self.open_folder_button = ttk.Button(actions, text="Show file in folder", command=self.show_in_folder, style="Small.TButton")
-        self.open_folder_button.grid(row=1, column=2, columnspan=2, sticky="ew", padx=px(4), pady=(px(4), 0))
-        self.banner = tk.Label(bar, text="", justify="left", anchor="w", fg=colors.WARNING, font=self.app.font, wraplength=px(900))
+        small = "Small.TButton"
+        self.new_button = ttk.Button(actions, text="New...", command=self.new_design, style=small)
+        self.duplicate_button = ttk.Button(actions, text="Duplicate...", command=self.duplicate_design, style=small)
+        self.rename_button = ttk.Button(actions, text="Rename...", command=self.rename_design, style=small)
+        self.delete_button = ttk.Button(actions, text="Delete...", command=self.delete_design, style=small)
+        for column, button in enumerate((self.new_button, self.duplicate_button, self.rename_button, self.delete_button)):
+            button.grid(row=0, column=column, sticky="ew", padx=px(2), pady=px(2))
+        self.banner = tk.Label(bar, text="", justify="left", anchor="w", fg=colors.WARNING, font=font, wraplength=px(700))
         self.banner.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(px(4), 0))
 
-        # ---- the work area: [parts | vehicle | settings] above [problems / JSON]
-        vertical = ttk.PanedWindow(self, orient="vertical")
-        vertical.grid(row=1, column=0, sticky="nsew", padx=gap, pady=(px(6), gap))
-        panes = ttk.PanedWindow(vertical, orient="horizontal")
-        vertical.add(panes, weight=6)
-        self._panes, self._balanced = panes, False
-        panes.bind("<Configure>", self._balance_panes)
-
-        parts = ttk.LabelFrame(panes, text="Parts")
-        parts.columnconfigure(0, weight=1)
-        parts.rowconfigure(0, weight=1)
-        panes.add(parts, weight=2)
-        self.parts_tree = ttk.Treeview(parts, show="tree", selectmode="browse", height=8, style="Dense.Treeview")
-        self.parts_tree.grid(row=0, column=0, sticky="nsew")
-        pscroll = ttk.Scrollbar(parts, command=self.parts_tree.yview)
-        pscroll.grid(row=0, column=1, sticky="ns")
-        self.parts_tree.configure(yscrollcommand=pscroll.set)
-        self.parts_tree.tag_configure("group", font=self.app.font_bold)
-        for group, types in vs.palette():
-            node = self.parts_tree.insert("", "end", text=group, open=True, tags=("group",))
-            for bt in types:
-                self._part_items[self.parts_tree.insert(node, "end", text="  " + bt.title)] = bt
-        self.parts_tree.bind("<Double-1>", lambda _e: self.add_selected_part())
-        self.parts_tree.bind("<ButtonPress-1>", self._drag_start)
-        self.parts_tree.bind("<B1-Motion>", self._drag_move)
-        self.parts_tree.bind("<ButtonRelease-1>", self._drag_end)
-        self.add_button = ttk.Button(parts, text="Add to vehicle", command=self.add_selected_part, style="Small.TButton")
-        self.add_button.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(px(6), 0))
-        self.parts_hint = tk.Label(parts, text="Double-click a part, or drag it onto the vehicle.", justify="left", anchor="w",
-                                   fg=colors.MUTED, font=self.app.font, wraplength=px(190))
-        self.parts_hint.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(px(4), 0))
-
-        self.vehicle_frame = ttk.LabelFrame(panes, text="Vehicle")
-        self.vehicle_frame.columnconfigure(0, weight=1)
-        self.vehicle_frame.rowconfigure(0, weight=1)
-        panes.add(self.vehicle_frame, weight=3)
-        self.vehicle_tree = ttk.Treeview(self.vehicle_frame, show="tree", selectmode="browse", height=10, style="Dense.Treeview")
+        # ---- the Vehicle panel: the tree of the vehicle's parts
+        self.vehicle_panel = Panel(left, font, px)
+        self.vehicle_panel.pack(fill="both", expand=True)
+        page = ttk.Frame(self.vehicle_panel.body, padding=px(6))
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(0, weight=1)
+        self.vehicle_tree = ttk.Treeview(page, show="tree", selectmode="browse", height=10, style="Dense.Treeview")
         self.vehicle_tree.grid(row=0, column=0, sticky="nsew")
-        vscroll = ttk.Scrollbar(self.vehicle_frame, command=self.vehicle_tree.yview)
+        vscroll = ttk.Scrollbar(page, command=self.vehicle_tree.yview)
         vscroll.grid(row=0, column=1, sticky="ns")
         self.vehicle_tree.configure(yscrollcommand=vscroll.set)
         self.vehicle_tree.tag_configure("group", font=self.app.font_bold)
@@ -170,59 +144,64 @@ class VehiclesTab(ttk.Frame):
         self.vehicle_tree.tag_configure("off", foreground=colors.MUTED)
         self.vehicle_tree.bind("<<TreeviewSelect>>", lambda _e: self._on_block_selected())
         self.vehicle_tree.bind("<Delete>", lambda _e: self.remove_selected())
-        tools = ttk.Frame(self.vehicle_frame)
+        tools = ttk.Frame(page)
         tools.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(px(6), 0))
         tools.columnconfigure((0, 1, 2, 3), weight=1, uniform="tools")
-        small = "Small.TButton"
         self.remove_button = ttk.Button(tools, text="Remove", command=self.remove_selected, style=small)
-        self.remove_button.grid(row=0, column=0, sticky="ew", padx=(0, px(3)))
         self.copy_button = ttk.Button(tools, text="Copy", command=self.duplicate_selected, style=small)
-        self.copy_button.grid(row=0, column=1, sticky="ew", padx=px(3))
         self.up_button = ttk.Button(tools, text="Up", command=lambda: self.move_selected(-1), style=small)
-        self.up_button.grid(row=0, column=2, sticky="ew", padx=px(3))
         self.down_button = ttk.Button(tools, text="Down", command=lambda: self.move_selected(1), style=small)
-        self.down_button.grid(row=0, column=3, sticky="ew", padx=(px(3), 0))
         self.undo_button = ttk.Button(tools, text="Undo", command=self.undo, style=small)
-        self.undo_button.grid(row=1, column=0, sticky="ew", padx=(0, px(3)), pady=(px(5), 0))
         self.redo_button = ttk.Button(tools, text="Redo", command=self.redo, style=small)
-        self.redo_button.grid(row=1, column=1, sticky="ew", padx=px(3), pady=(px(5), 0))
         self.save_button = ttk.Button(tools, text="Save", command=self.save, style="SmallAccent.TButton")
-        self.save_button.grid(row=1, column=2, sticky="ew", padx=px(3), pady=(px(5), 0))
         self.revert_button = ttk.Button(tools, text="Revert", command=self.revert, style=small)
-        self.revert_button.grid(row=1, column=3, sticky="ew", padx=(px(3), 0), pady=(px(5), 0))
-        self.bind_all("<Control-z>", self._shortcut(self.undo), add="+")
-        self.bind_all("<Control-y>", self._shortcut(self.redo), add="+")
-        self.bind_all("<Control-s>", self._shortcut(self.save), add="+")
+        for index, button in enumerate((self.remove_button, self.copy_button, self.up_button, self.down_button,
+                                        self.undo_button, self.redo_button, self.save_button, self.revert_button)):
+            button.grid(row=index // 4, column=index % 4, sticky="ew", padx=px(2), pady=px(2))
+        self.vehicle_panel.add("Vehicle", page)
+        top = self.winfo_toplevel()
+        top.bind("<Control-z>", self._shortcut(self.undo))
+        top.bind("<Control-y>", self._shortcut(self.redo))
+        top.bind("<Control-s>", self._shortcut(self.save))
 
-        right = ttk.LabelFrame(panes, text="Settings")
-        right.columnconfigure(0, weight=1)
-        right.rowconfigure(1, weight=1)
-        panes.add(right, weight=6)
-        self.form_title = ttk.Label(right, text="", font=self.app.font_bold)
+        # ---- the Settings panel: the form of the selected part
+        self.settings_panel = Panel(right, font, px)
+        self.settings_panel.pack(fill="both", expand=True)
+        page = ttk.Frame(self.settings_panel.body, padding=px(6))
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(1, weight=1)
+        self.form_title = ttk.Label(page, text="", font=self.app.font_bold)
         self.form_title.grid(row=0, column=0, columnspan=2, sticky="w")
-        self.form_canvas = tk.Canvas(right, highlightthickness=0, borderwidth=0, width=px(380), height=px(120))
+        self.form_canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0, width=px(120), height=px(120))
         self.form_canvas.grid(row=1, column=0, sticky="nsew")
-        fscroll = ttk.Scrollbar(right, command=self.form_canvas.yview)
-        fscroll.grid(row=1, column=1, sticky="ns")
-        self.form_canvas.configure(yscrollcommand=fscroll.set)
+        self.form_scroll = ttk.Scrollbar(page, command=self.form_canvas.yview)
+        self.form_scroll.grid(row=1, column=1, sticky="ns")
+        self.form_canvas.configure(yscrollcommand=self.form_scroll.set)
         self.form_inner = ttk.Frame(self.form_canvas)
         self._form_window = self.form_canvas.create_window((0, 0), window=self.form_inner, anchor="nw")
         self.form_inner.columnconfigure(1, weight=1)
-        self.form_inner.bind("<Configure>", lambda _e: self.form_canvas.configure(scrollregion=self.form_canvas.bbox("all")))
+        self.form_inner.bind("<Configure>", lambda _e: self._fit_form())
         self.form_canvas.bind("<Configure>", self._form_resized)
         self.form_canvas.bind("<Enter>", lambda _e: self.form_canvas.bind_all("<MouseWheel>", self._wheel))
         self.form_canvas.bind("<Leave>", lambda _e: self.form_canvas.unbind_all("<MouseWheel>"))
         panel = ttk.Style(self).lookup("TFrame", "background") or colors.WINDOW
         self.form_canvas.configure(bg=panel)
-        self.help_label = tk.Label(right, text="", justify="left", anchor="nw", height=3, fg=colors.MUTED, bg=panel, font=self.app.font,
-                                   wraplength=px(420))
+        self.help_label = tk.Label(page, text="", justify="left", anchor="nw", height=3, fg=colors.MUTED, bg=panel,
+                                   font=font, wraplength=px(180))
         self.help_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(px(4), 0))
-        right.bind("<Configure>", lambda e: self.help_label.configure(wraplength=max(px(240), e.width - px(40))))
+        page.bind("<Configure>", lambda e: self.help_label.configure(wraplength=max(px(120), e.width - px(20))))
+        self.settings_panel.add("Settings", page)
 
-        # ---- bottom: problems, JSON, JSON editor
-        self.bottom = ttk.Notebook(vertical, height=px(70))
-        vertical.add(self.bottom, weight=1)
-        problems = ttk.Frame(self.bottom)
+        # ---- the bottom: the parts to add, and the problems found
+        self.bottom = Panel(bottom, font, px)
+        self.bottom.pack(fill="both", expand=True)
+        parts = ttk.Frame(self.bottom.body, padding=px(6))
+        parts.columnconfigure(0, weight=1)
+        parts.rowconfigure(0, weight=1)
+        self.parts_grid = PartsGrid(parts, px, font, on_add=lambda bt: self.add_part(bt), on_drag=self._drag_part)
+        self.parts_grid.grid(row=0, column=0, sticky="nsew")
+        self.bottom.add("Parts", parts)
+        problems = ttk.Frame(self.bottom.body, padding=px(6))
         problems.columnconfigure(0, weight=1)
         problems.rowconfigure(0, weight=1)
         self.problems = ttk.Treeview(problems, show="tree", selectmode="browse", height=3, style="Dense.Treeview")
@@ -235,45 +214,18 @@ class VehiclesTab(ttk.Frame):
         self.problems.tag_configure("info", foreground=colors.MUTED)
         self.problems.bind("<Double-1>", lambda _e: self._goto_problem())
         self._issues: dict[str, vd.Issue] = {}
-        self.fix_button = ttk.Button(problems, text="Fix spellings", command=self.fix_spellings, style="Small.TButton")
-        self.fix_button.grid(row=1, column=0, sticky="w", pady=(px(4), 0))
-        self.fix_hint = ttk.Label(problems, text="renames settings the simulator does not read to the spelling it does", foreground=colors.MUTED)
-        self.fix_hint.grid(row=1, column=0, sticky="e", pady=(px(4), 0))
-        self.bottom.add(problems, text="Problems")
-        preview = ttk.Frame(self.bottom)
-        preview.columnconfigure(0, weight=1)
-        preview.rowconfigure(0, weight=1)
-        self.preview = tk.Text(preview, height=3, wrap="none", state="disabled", font=("Consolas", 9), relief="flat", borderwidth=0)
-        self.preview.grid(row=0, column=0, sticky="nsew")
-        pvs = ttk.Scrollbar(preview, command=self.preview.yview)
-        pvs.grid(row=0, column=1, sticky="ns")
-        self.preview.configure(yscrollcommand=pvs.set)
-        self.bottom.add(preview, text="JSON of this vehicle")
-        editor = ttk.Frame(self.bottom)
-        editor.columnconfigure(0, weight=1)
-        editor.rowconfigure(0, weight=1)
-        self.json_editor = tk.Text(editor, height=3, wrap="none", font=("Consolas", 9), undo=True)
-        self.json_editor.grid(row=0, column=0, sticky="nsew")
-        jes = ttk.Scrollbar(editor, command=self.json_editor.yview)
-        jes.grid(row=0, column=1, sticky="ns")
-        self.json_editor.configure(yscrollcommand=jes.set)
-        self.apply_button = ttk.Button(editor, text="Apply JSON", command=self.apply_json, style="Small.TButton")
-        self.apply_button.grid(row=1, column=0, sticky="w", pady=(px(4), 0))
-        self.bottom.add(editor, text="Edit JSON")
+        self.bottom.add("Problems", problems)
 
-    def _balance_panes(self, event) -> None:
-        """Once, when the panes first get their size: start with the settings form the widest (the dividers can be dragged)."""
-        if self._balanced or event.width < 500:
-            return
-        self._balanced = True
-        total = event.width
-        self._panes.sashpos(0, int(total * 0.17))
-        self._panes.sashpos(1, int(total * 0.17 + total * 0.30))
+    @staticmethod
+    def _area(parent: tk.Misc, width: int = 1, height: int = 1) -> tk.Frame:
+        """A frame of the split that keeps its own size (the side panels start at the main window's)."""
+        area = tk.Frame(parent, width=width, height=height)
+        area.pack_propagate(False)
+        return area
 
     def _shortcut(self, action: Callable[[], None]):
-        """A keyboard shortcut that only acts while this tab is showing and the focus is not in a text field."""
+        """A keyboard shortcut of the window that only acts while the focus is not in a text field."""
         def handler(event) -> str | None:
-            # only when this tab is the one showing (the other panels have no use for Ctrl+Z)
             if not self.winfo_ismapped():
                 return None
             if isinstance(event.widget, (tk.Text, tk.Entry, ttk.Entry)):
@@ -288,6 +240,18 @@ class VehiclesTab(ttk.Frame):
         note = self._form_note  # the part's description wraps at the panel's width
         if note is not None and note.winfo_exists():
             note.configure(wraplength=max(self.px(200), event.width - self.px(24)))
+        self._fit_form()
+
+    def _fit_form(self) -> None:
+        """The form scrolls only when it is taller than the panel: a shorter one fills the scroll area from the top, so
+        the wheel cannot move it, and the scrollbar is hidden."""
+        content, view = self.form_inner.winfo_reqheight(), self.form_canvas.winfo_height()
+        self.form_canvas.configure(scrollregion=(0, 0, self.form_canvas.winfo_width(), max(content, view)))
+        if content <= view:
+            self.form_scroll.grid_remove()
+            self.form_canvas.yview_moveto(0.0)
+        else:
+            self.form_scroll.grid()
 
     def _wheel(self, event) -> None:
         """Scroll the settings form: a step per notch of the wheel, and at least one step for a finer wheel or a
@@ -308,13 +272,11 @@ class VehiclesTab(ttk.Frame):
 
     def refresh_designs(self, select: str | Path | None = None) -> None:
         """Re-read the design folder into the chooser. `select` is a design name or a provided vehicle's path to show."""
-        active = self.library.selected()
         self._design_choices = []  # (text shown, "provided" | "mine", name or path)
         for path in self.library.provided():
-            note = ", used when running" if active is None else ""
-            self._design_choices.append((f"{path.stem}   (provided, read-only{note})", "provided", path))
+            self._design_choices.append((f"{path.stem}   (provided, read-only)", "provided", path))
         for name in self.library.names():
-            self._design_choices.append((name + ("   (used when running)" if name == active else ""), "mine", name))
+            self._design_choices.append((name, "mine", name))
         self.design_combo.configure(values=[c[0] for c in self._design_choices] or ["(none)"])
         shown = select if select is not None else (
             (self.design.path if self.design is not None and self.design.provided else self.design.name) if self.design else None)
@@ -345,7 +307,7 @@ class VehiclesTab(ttk.Frame):
         try:
             design = self.library.load_provided(provided) if provided else self.library.load(name or "")
         except vd.DesignError as exc:
-            messagebox.showerror("MRRSimulator", str(exc))
+            messagebox.showerror("MRRSimulator", str(exc), parent=self)
             return False
         self.design, self.current = design, vd.BlockRef("vehicle")
         self._refresh_all()
@@ -390,7 +352,7 @@ class VehiclesTab(ttk.Frame):
         try:
             new = self.library.rename(old, name)
         except vd.DesignError as exc:
-            messagebox.showerror("MRRSimulator", str(exc))
+            messagebox.showerror("MRRSimulator", str(exc), parent=self)
             return
         self.open_design(new)
         self.on_selection_changed()
@@ -401,68 +363,18 @@ class VehiclesTab(ttk.Frame):
         if self.design is None or self.design.provided:
             return
         name = self.design.name
-        if not messagebox.askyesno("MRRSimulator", f"Delete the vehicle design \"{name}\"?\n\nThe file is removed from your vehicles folder."):
+        if not messagebox.askyesno("MRRSimulator", f"Delete the vehicle design \"{name}\"?\n\nThe file is removed from your vehicles folder.", parent=self):
             return
         try:
             self.library.delete(name)
         except vd.DesignError as exc:
-            messagebox.showerror("MRRSimulator", str(exc))
+            messagebox.showerror("MRRSimulator", str(exc), parent=self)
             return
         self.design = self.current = None
         self._refresh_all()
         self.refresh_designs()
         self.on_selection_changed()
         self.app.note(f"Deleted vehicle design {name!r}.")
-
-    def copy_settings(self) -> None:
-        """Put the design's Project AirSim robot config on the clipboard, ready to paste into a .jsonc file."""
-        if self.design is None:
-            return
-        self.clipboard_clear()
-        self.clipboard_append(self.design.airsim_json())
-        self.update()  # the clipboard keeps the text after the window is closed only if it is flushed
-        self.copy_json_button.configure(text="Copied to the clipboard")
-        if self._copied_timer is not None:
-            self.after_cancel(self._copied_timer)
-        self._copied_timer = self.after(COPIED_MS, self._copied_done)
-
-    def _copied_done(self) -> None:
-        """The copy button says what it does again."""
-        self._copied_timer = None
-        self.copy_json_button.configure(text=COPY_JSON_TEXT)
-
-    def _on_destroy(self, event: tk.Event) -> None:
-        """The tab is gone, so its timer must not fire again (it would run inside another window's event loop)."""
-        if event.widget is self and self._copied_timer is not None:
-            self.after_cancel(self._copied_timer)
-            self._copied_timer = None
-
-    def show_in_folder(self) -> None:
-        """Open the folder of the design's .jsonc file (with the file selected); the provided vehicles are in sim_config."""
-        if self.design is None:
-            return
-        path = self.design.path
-        if path is not None and path.is_file():
-            show_file(path)
-        else:
-            open_folder(self.library.folder)
-
-    def use_for_runs(self) -> None:
-        """Choose the design the simulator is run with; the provided vehicle when a provided one is shown."""
-        if self.design is None:
-            return
-        if self.design.provided:
-            self.library.select(None)
-        else:
-            why = self.design.runnable_problem()
-            if why:
-                messagebox.showwarning("MRRSimulator", f"This design cannot be flown here: {why}.")
-                return
-            if self.design.dirty and not self.save():
-                return
-            self.library.select(self.design.name)
-        self.refresh_designs()
-        self.on_selection_changed()
 
     def _ask_name(self, title: str, prompt: str, initial: str) -> str | None:
         """Ask for a design name until it is a good one; None when the student cancels."""
@@ -476,14 +388,14 @@ class VehiclesTab(ttk.Frame):
                     raise vd.DesignError(f"There is already a design called {name!r}.")
                 return name
             except vd.DesignError as exc:
-                messagebox.showerror("MRRSimulator", str(exc))
+                messagebox.showerror("MRRSimulator", str(exc), parent=self)
                 initial = text
 
     def confirm_discard(self) -> bool:
         """Before something replaces the design on screen: offer to save unsaved changes. False means 'stay'."""
         if self.design is None or not self.design.dirty or self.design.provided:
             return True
-        answer = messagebox.askyesnocancel("MRRSimulator", f"Save the changes to \"{self.design.name}\" first?")
+        answer = messagebox.askyesnocancel("MRRSimulator", f"Save the changes to \"{self.design.name}\" first?", parent=self)
         if answer is None:
             return False
         return self.save() if answer else True
@@ -496,12 +408,12 @@ class VehiclesTab(ttk.Frame):
         errors = [i for i in self.design.issues() if i.level == "error"]
         if errors and not messagebox.askyesno(
                 "MRRSimulator", f"This design has {len(errors)} problem(s) that would stop the simulator from using it "
-                                f"(see the Problems list).\n\nSave it anyway?"):
+                                f"(see the Problems list).\n\nSave it anyway?", parent=self):
             return False
         try:
             self.library.save(self.design)
         except (vd.DesignError, OSError) as exc:
-            messagebox.showerror("MRRSimulator", f"Could not save: {exc}")
+            messagebox.showerror("MRRSimulator", f"Could not save: {exc}", parent=self)
             return False
         self._update_state()
         self.app.note(f"Vehicle design {self.design.name!r} saved.")
@@ -511,7 +423,7 @@ class VehiclesTab(ttk.Frame):
         """Throw away the unsaved changes, after asking."""
         if self.design is None or self.design.provided or not self.design.dirty:
             return
-        if not messagebox.askyesno("MRRSimulator", f"Discard the unsaved changes to \"{self.design.name}\"?"):
+        if not messagebox.askyesno("MRRSimulator", f"Discard the unsaved changes to \"{self.design.name}\"?", parent=self):
             return
         self.open_design(self.design.name)
 
@@ -523,12 +435,24 @@ class VehiclesTab(ttk.Frame):
         self._error_paths = {(i.ref, tuple(i.path)) for i in self._found if i.level == "error" and i.ref is not None}
 
     def _refresh_all(self) -> None:
-        """Validate once, then redraw the tree, the form, the problems and the buttons."""
+        """Validate once, then redraw the tree, the 3D model, the form, the problems and the buttons."""
         self._validate()
         self._refresh_tree()
+        self._show_model()
         self._render_form()
         self._refresh_side()
         self._update_state()
+
+    def _model_key(self) -> tuple[str, int] | None:
+        """The selected block as the 3D model knows it (the vehicle and the controller are not drawn)."""
+        ref = self.current
+        return None if ref is None or ref.single else (ref.section, ref.index)
+
+    def _show_model(self) -> None:
+        """Redraw the 3D model from the design; another design is framed anew, an edited one keeps the view."""
+        d = self.design
+        self.view.show(d.doc if d is not None else None, self._model_key(), refit=d is not self._modeled)
+        self._modeled = d
 
     def _block_text(self, ref: vd.BlockRef, bad: dict[vd.BlockRef, str]) -> tuple[str, tuple]:
         """A block's line in the vehicle tree, and its tags (switched off, error, warning)."""
@@ -556,8 +480,8 @@ class VehiclesTab(ttk.Frame):
         self._ref_items.clear()
         d = self.design
         if d is None:
-            tree.insert("", "end", text="  (choose a design on the left)", tags=("hint",))
-            self.vehicle_frame.configure(text="Vehicle")
+            tree.insert("", "end", text="  (choose a design above the 3D view)", tags=("hint",))
+            self.vehicle_panel.set_title("Vehicle", "Vehicle")
             return
         bad: dict[vd.BlockRef, str] = {}
         for issue in self._found:
@@ -597,8 +521,7 @@ class VehiclesTab(ttk.Frame):
             node = tree.insert("", "end", text="Parts not attached to a link", open=True, tags=("group",))
             for ref in loose:
                 add(node, ref)
-        marker = " *" if d.dirty else ""
-        self.vehicle_frame.configure(text=f"Vehicle: {d.name}{marker}")
+        self.vehicle_panel.set_title("Vehicle", f"Vehicle: {d.name}{' *' if d.dirty else ''}")
         if self.current in self._ref_items:
             self._quiet(lambda: tree.selection_set(self._ref_items[self.current]))
 
@@ -618,6 +541,7 @@ class VehiclesTab(ttk.Frame):
         ref = self._block_items.get(chosen[0]) if chosen else None
         if ref is not None and ref != self.current:
             self.current = ref
+            self.view.select(self._model_key())
             self._render_form()
         self._update_state()
 
@@ -627,21 +551,11 @@ class VehiclesTab(ttk.Frame):
         if ref in self._ref_items:
             self._quiet(lambda: self.vehicle_tree.selection_set(self._ref_items[ref]))
             self.vehicle_tree.see(self._ref_items[ref])
+        self.view.select(self._model_key())
         self._render_form()
         self._update_state()
 
     # --------------------------------------------------------------------------------- parts / editing
-    def selected_part(self) -> vs.BlockType | None:
-        """The part type selected in the palette; None when a heading or nothing is selected."""
-        chosen = self.parts_tree.selection()
-        return self._part_items.get(chosen[0]) if chosen else None
-
-    def add_selected_part(self) -> None:
-        """Add the part selected in the palette to the vehicle."""
-        bt = self.selected_part()
-        if bt is not None:
-            self.add_part(bt)
-
     def _attach_target(self) -> str | None:
         """The link a new part should go on: the selected link, or the link of the selected part."""
         d = self.design
@@ -658,14 +572,14 @@ class VehiclesTab(ttk.Frame):
         selected part, else on the first link."""
         d = self.design
         if d is None:
-            messagebox.showinfo("MRRSimulator", "Choose or create a design first.")
+            messagebox.showinfo("MRRSimulator", "Choose or create a design first.", parent=self)
             return None
         try:
             if parent_link is None and use_selection:
                 parent_link = self._attach_target()
             ref = d.add_block(bt, parent_link=parent_link)
         except vd.DesignError as exc:
-            messagebox.showwarning("MRRSimulator", str(exc))
+            messagebox.showwarning("MRRSimulator", str(exc), parent=self)
             return None
         self.current = ref
         self._refresh_all()
@@ -683,6 +597,12 @@ class VehiclesTab(ttk.Frame):
                 link = self.design.get(ref).get("parent-link") or None
         return self.add_part(bt, parent_link=link, use_selection=False)  # a drop has its own target, not the selection
 
+    def drop_part_on_view(self, bt: vs.BlockType, x: float, y: float) -> vd.BlockRef | None:
+        """A part dropped on the 3D view at its point (x, y): onto a link, or a part on one, it goes on that link."""
+        key = self.view.part_at(x, y)
+        target = self._ref_items.get(vd.BlockRef(*key)) if key is not None else None
+        return self.drop_part(bt, target)
+
     def remove_selected(self) -> None:
         """Remove the selected block, after asking (and saying what uses it)."""
         d, ref = self.design, self.current
@@ -693,12 +613,12 @@ class VehiclesTab(ttk.Frame):
         if users:
             text += "\n\n" + ("These use it and will be left unattached or lose it: " + ", ".join(users[:6])
                               + (" and more" if len(users) > 6 else "") + ".")
-        if not messagebox.askyesno("MRRSimulator", text):
+        if not messagebox.askyesno("MRRSimulator", text, parent=self):
             return
         try:
             d.remove_block(ref)
         except vd.DesignError as exc:
-            messagebox.showwarning("MRRSimulator", str(exc))
+            messagebox.showwarning("MRRSimulator", str(exc), parent=self)
             return
         self.current = vd.BlockRef("vehicle")
         self._refresh_all()
@@ -711,7 +631,7 @@ class VehiclesTab(ttk.Frame):
         try:
             new = d.duplicate_block(ref)
         except vd.DesignError as exc:
-            messagebox.showwarning("MRRSimulator", str(exc))
+            messagebox.showwarning("MRRSimulator", str(exc), parent=self)
             return
         self.current = new
         self._refresh_all()
@@ -723,21 +643,6 @@ class VehiclesTab(ttk.Frame):
             return
         self.current = d.move_block(ref, delta)
         self._refresh_all()
-
-    def fix_spellings(self) -> int:
-        """Rename keys the docs spell differently from the simulator's code to what the simulator reads."""
-        d = self.design
-        if d is None or d.provided:
-            return 0
-        try:
-            count = d.fix_legacy()
-        except vd.DesignError as exc:
-            messagebox.showwarning("MRRSimulator", str(exc))
-            return 0
-        if count:
-            self.app.note(f"Fixed {count} setting spelling(s) in {d.name!r}.")
-        self._refresh_all()
-        return count
 
     def undo(self) -> None:
         """Undo the last change of the design."""
@@ -757,51 +662,55 @@ class VehiclesTab(ttk.Frame):
         self._refresh_all()
 
     def _keep_current_valid(self) -> None:
-        """After the whole design changed (undo, redo, the JSON editor): the selected block, if it is still there,
-        else the vehicle."""
+        """After the whole design changed (undo, redo): the selected block, if it is still there, else the vehicle."""
         d = self.design
         assert d is not None
         if self.current is None or (not self.current.single and self.current.index >= d.count(self.current.section)):
             self.current = vd.BlockRef("vehicle")
 
     # ---------------------------------------------------------------------------------- drag and drop
-    def _drag_start(self, event) -> None:
-        """A press on the palette: remember which part might be dragged."""
-        item = self.parts_tree.identify_row(event.y)
-        self._drag = self._part_items.get(item)
-
-    def _drag_move(self, event) -> None:
-        """While dragging: a label with the part's name follows the pointer."""
+    def _drag_part(self, bt: vs.BlockType, event: tk.Event, phase: str) -> None:
+        """A part tile pressed ("start"), dragged ("move") or let go ("end"): while dragging, a label with the part's
+        name follows the pointer; dropped on the vehicle tree or the 3D view, the part is added there."""
+        if phase == "start":
+            self._drag = bt
+            return
         if self._drag is None:
             return
-        if self._ghost is None:
-            self._ghost = tk.Label(self, text=self._drag.title, relief="solid", borderwidth=1, bg=colors.DRAG_GHOST, padx=self.px(6))
-        x = event.x_root - self.winfo_rootx() + self.px(8)
-        y = event.y_root - self.winfo_rooty() + self.px(8)
-        self._ghost.place(x=x, y=y)
-        self._ghost.lift()
-
-    def _drag_end(self, event) -> None:
-        """The drag ends: a part dropped on the vehicle tree is added there."""
-        bt, self._drag = self._drag, None
-        if self._ghost is not None:
-            self._ghost.destroy()
-            self._ghost = None
-        if bt is None:
+        if phase == "move":
+            if self._ghost is None:
+                self._ghost = tk.Label(self, text=bt.title, relief="solid", borderwidth=1, bg=colors.DRAG_GHOST,
+                                       padx=self.px(6))
+            self._ghost.place(x=event.x_root - self.winfo_rootx() + self.px(8),
+                              y=event.y_root - self.winfo_rooty() + self.px(8))
+            self._ghost.lift()
             return
+        self._drag = None
+        if self._ghost is None:
+            return  # pressed and let go without moving: not a drop
+        self._ghost.destroy()
+        self._ghost = None
         over = self.winfo_containing(event.x_root, event.y_root)
         if over is self.vehicle_tree:
             y = event.y_root - self.vehicle_tree.winfo_rooty()
             self.drop_part(bt, self.vehicle_tree.identify_row(y) or None)
+        elif over is self.view:
+            self.drop_part_on_view(bt, event.x_root - self.view.winfo_rootx(), event.y_root - self.view.winfo_rooty())
 
     # ------------------------------------------------------------------------------------- the form
     def _render_form(self) -> None:
-        """Rebuild the settings form for the selected block."""
-        first, _last = self.form_canvas.yview()
+        """Rebuild the settings form for the selected block: from its top for another block, where it was for the same
+        one (an edit redraws it)."""
+        shown = (self.design, self.current)
+        first = self.form_canvas.yview()[0] if shown == self._form_of else 0.0
+        if shown != self._form_of:
+            self._collapsed.clear()
+        self._form_of = shown
         for child in self.form_inner.winfo_children():
             child.destroy()
         self.fields.clear()
         self.map_editors.clear()
+        self.categories.clear()
         self._form_note = None
         self.help_label.configure(text="")
         d, ref = self.design, self.current
@@ -814,13 +723,17 @@ class VehiclesTab(ttk.Frame):
         obj = d.get(ref)
         self.form_title.configure(text=d.label(ref) if bt else f"{d.label(ref)} (unknown type)")
         if bt is None:
-            tk.Label(self.form_inner, text="This part has a type the settings catalog does not know. Edit it in the JSON editor below.",
+            tk.Label(self.form_inner, text="This part has a type the settings catalog does not know: it is kept as it is in the file.",
                      justify="left", anchor="w", fg=colors.WARNING, wraplength=self.px(380)).grid(row=0, column=0, columnspan=3, sticky="w")
             return
         self._form_note = tk.Label(self.form_inner, text=bt.help, justify="left", anchor="w", fg=colors.MUTED,
                                    wraplength=max(self.px(200), self.form_canvas.winfo_width() - self.px(24)))
         self._form_note.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, self.px(8)))
-        row = self._form(self.form_inner, bt.settings, obj, (), 1, bt)
+        grouped = vs.categories(bt)
+        placed = {key for _title, keys in grouped for key in keys}
+        row = self._form(self.form_inner, bt.settings, obj, (), 1, bt, [s.key for s in bt.settings if s.key not in placed])
+        for title, keys in grouped:
+            row = self._category(self.form_inner, title, keys, obj, row, bt)
         self._unknown_settings(self.form_inner, obj, bt, row)
         self.update_idletasks()
         self.form_canvas.yview_moveto(first)
@@ -830,16 +743,54 @@ class VehiclesTab(ttk.Frame):
         return self.design is None or self.design.provided
 
     def _form(self, parent: tk.Misc, settings: tuple[vs.Setting, ...], obj: dict, path: tuple, row: int,
-              bt: vs.BlockType | None) -> int:
-        """The form rows of these settings (only those that apply to `obj`); returns the next free row."""
-        for s in settings:
-            if s.when and not vd.sibling_in(s.when, obj, settings):
-                continue
-            present = any(k in obj for k in (s.key, *s.aliases))
-            if s.ignored and not present:
-                continue
+              bt: vs.BlockType | None, keys: list[str] | tuple[str, ...] | None = None) -> int:
+        """The form rows of these settings (only those that apply to `obj`, and only `keys`, in that order, when
+        given); returns the next free row."""
+        for s in self._shown(settings, obj, keys):
             row = self._setting(parent, s, obj, path, row, settings, bt)
         return row
+
+    @staticmethod
+    def _shown(settings: tuple[vs.Setting, ...], obj: dict, keys=None) -> list[vs.Setting]:
+        """The settings that have a row in the form for `obj` (all, or those of `keys` in that order)."""
+        chosen = settings if keys is None else [s for key in keys for s in settings if s.key == key]
+        return [s for s in chosen if not (s.when and not vd.sibling_in(s.when, obj, settings))
+                and not (s.ignored and not any(k in obj for k in (s.key, *s.aliases)))]
+
+    def _category(self, parent: tk.Misc, title: str, keys: tuple[str, ...], obj: dict, row: int, bt: vs.BlockType) -> int:
+        """A collapsible heading over some of the block's settings; returns the next free row."""
+        shown = self._shown(bt.settings, obj, keys)
+        if not shown:
+            return row
+        merged = shown[0] if len(keys) == 1 and shown[0].kind == vs.GROUP else None  # its one group: no second heading
+        collapsed = title in self._collapsed
+        head = ttk.Frame(parent, cursor="hand2")
+        head.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(self.px(10), self.px(2)))
+        head.columnconfigure(1, weight=1)
+        arrow = ttk.Label(head, text="\u25b8" if collapsed else "\u25be", font=self.app.font_category, cursor="hand2")
+        arrow.grid(row=0, column=0, padx=(0, self.px(4)))
+        name = ttk.Label(head, text=title + ("*" if merged and merged.required else ""), font=self.app.font_category, cursor="hand2")
+        name.grid(row=0, column=1, sticky="w")
+        line = tk.Frame(head, height=self.px(1), background=colors.BORDER, cursor="hand2")
+        line.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(self.px(2), 0))
+        for widget in (head, arrow, name, line):
+            widget.bind("<Button-1>", lambda _e: self._toggle_category(title))
+        self.categories[title] = head
+        if collapsed:
+            return row + 1
+        body = ttk.Frame(parent, padding=(self.px(12), 0, 0, 0))
+        body.grid(row=row + 1, column=0, columnspan=3, sticky="ew")
+        body.columnconfigure(1, weight=1)
+        if merged is None:
+            self._form(body, bt.settings, obj, (), 0, bt, keys)
+        else:
+            self._group_rows(body, merged, obj, (), bt)
+        return row + 2
+
+    def _toggle_category(self, title: str) -> None:
+        """Collapse or open a category of the form (until another part is shown)."""
+        self._collapsed ^= {title}
+        self._render_form()
 
     def _setting(self, parent: tk.Misc, s: vs.Setting, obj: dict, path: tuple, row: int, siblings: tuple[vs.Setting, ...],
                  bt: vs.BlockType | None) -> int:
@@ -849,46 +800,41 @@ class VehiclesTab(ttk.Frame):
         value = obj.get(key)
         where = path + (key,)
         if s.kind == vs.GROUP:
-            frame = ttk.LabelFrame(parent, text=s.title + (" *" if s.required else ""))
-            frame.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(self.px(4), self.px(4)))
-            frame.columnconfigure(1, weight=1)
-            self._bind_help(frame, s)
-            inner = value if isinstance(value, dict) else {}
-            self._form(frame, s.children, inner, where, 0, bt)
-            if s.ignored:
-                tk.Label(frame, text=f"Ignored by the simulator: {s.ignored}", fg=colors.WARNING, anchor="w").grid(columnspan=3, sticky="w")
-            return row + 1
+            self._group_rows(self._section(parent, s.title + ("*" if s.required else ""), row, s), s, obj, path, bt)
+            return row + 2
         if s.kind == vs.TABLE:
             return self._table(parent, s, value if isinstance(value, list) else [], where, row, bt)
-        label = ttk.Label(parent, text=s.title + (" *" if s.required else ""), wraplength=self.px(190), justify="left")
-        label.grid(row=row, column=0, sticky="w", padx=(0, self.px(8)), pady=self.px(3))
+        text = s.title + ("*" if s.required else "") + (f" ({s.unit})" if s.unit else "")
+        label = ttk.Label(parent, text=text, wraplength=self.px(190), justify="left")
+        label.grid(row=row, column=0, sticky="w", padx=(0, self.px(8)), pady=self.px(1))
         var = tk.StringVar()
         if s.kind == vs.MAP:
             self._map_editor(parent, s, value if isinstance(value, dict) else {}, where, row)
             self._bind_help(label, s)
             return row + 1
         present = key in obj
+        default = vd.format_value(s, s.default)
         if s.kind == vs.LIST:
-            var.set(", ".join(value) if isinstance(value, list) else "")
+            var.set(", ".join(value) if isinstance(value, list) else default)
         else:
-            var.set(vd.format_value(s, value) if present else "")
-        hint = self._default_hint(s)
+            var.set(vd.format_value(s, value) if present else default)
+        hint = "" if default or s.required else "optional"
         choices = self._choices(s, hint)
         if choices is not None:
-            if not present:
-                var.set(choices[0])  # "(default: x)": the setting is left out of the file
+            if not present and not default:
+                var.set(choices[0])  # the setting is left out of the file
             widget = ttk.Combobox(parent, textvariable=var, values=choices, width=max(14, min(28, max(len(c) for c in choices) + 2)),
                                   state="readonly" if not self._read_only() else "disabled")
             widget.bind("<<ComboboxSelected>>", lambda _e, p=where, st=s, v=var: self._commit(p, st, v.get()))
+            self._wheel_scrolls(widget)
         else:
             widget = ttk.Entry(parent, textvariable=var, width=14, state="normal" if not self._read_only() and not s.managed else "disabled")
             self._hint_overlay(widget, var, hint)
             for sequence in ("<Return>", "<FocusOut>"):
                 widget.bind(sequence, lambda _e, p=where, st=s, v=var: self._commit(p, st, v.get()))
-        widget.grid(row=row, column=1, sticky="ew", pady=self.px(3))
-        side = "set by the launcher" if s.managed else s.unit
-        if side:
-            ttk.Label(parent, text=side, foreground=colors.MUTED).grid(row=row, column=2, sticky="w", padx=(self.px(8), 0))
+        widget.grid(row=row, column=1, sticky="ew", pady=self.px(1))
+        if s.managed:
+            ttk.Label(parent, text="set by the launcher", foreground=colors.MUTED).grid(row=row, column=2, sticky="w", padx=(self.px(8), 0))
         for w in (label, widget):
             self._bind_help(w, s)
         field = Field(where, s, var, widget, label)
@@ -896,44 +842,65 @@ class VehiclesTab(ttk.Frame):
         self._mark(field)
         return row + 1
 
-    @staticmethod
-    def _default_hint(s: vs.Setting) -> str:
-        """What an empty field means: the simulator's default, or just that it is optional."""
-        if s.default is not None and s.kind not in (vs.GROUP, vs.TABLE):
-            return f"default: {vd.format_value(s, s.default)}"
-        return "" if s.required else "optional"
+    def _group_rows(self, frame: tk.Misc, s: vs.Setting, obj: dict, path: tuple, bt: vs.BlockType | None) -> None:
+        """The rows of a group's settings, in `frame`."""
+        key = next((k for k in (s.key, *s.aliases) if k in obj), s.key)
+        value = obj.get(key)
+        self._form(frame, s.children, value if isinstance(value, dict) else {}, path + (key,), 0, bt)
+        if s.ignored:
+            tk.Label(frame, text=f"Ignored by the simulator: {s.ignored}", fg=colors.WARNING, anchor="w").grid(columnspan=3, sticky="w")
+
+    def _section(self, parent: tk.Misc, title: str, row: int, s: vs.Setting | None = None,
+                 muted: bool = False) -> ttk.Frame:
+        """A heading over indented rows (no box around them); returns the frame the rows go in."""
+        heading = ttk.Label(parent, text=title, font=self.app.font_bold, foreground=colors.MUTED if muted else "")
+        heading.grid(row=row, column=0, columnspan=3, sticky="w", pady=(self.px(6), self.px(1)))
+        if s is not None:
+            self._bind_help(heading, s)
+        body = ttk.Frame(parent, padding=(self.px(12), 0, 0, 0))
+        body.grid(row=row + 1, column=0, columnspan=3, sticky="ew")
+        body.columnconfigure(1, weight=1)
+        return body
+
+    def _wheel_scrolls(self, widget: tk.Misc) -> None:
+        """The scroll wheel over a dropdown of the form scrolls the form; it never changes the dropdown's value (that
+        edited the design while scrolling past it)."""
+        widget.bind("<MouseWheel>", lambda e: (self._wheel(e), "break")[1])
 
     def _hint_overlay(self, entry: tk.Misc, var: tk.StringVar, text: str) -> None:
         """Gray text inside an empty, unfocused entry (the variable itself stays empty)."""
         if not text:
             return
-        overlay = tk.Label(entry, text=text, fg=colors.PLACEHOLDER, bg=colors.SURFACE, font=self.app.font, anchor="w", cursor="xterm")
+        overlay = tk.Label(entry, text=text, fg=colors.PLACEHOLDER, bg=colors.SURFACE, font=self.app.font, anchor="w", cursor="xterm",
+                           borderwidth=0, padx=0)
 
         def update(*_args) -> None:
             if var.get() or entry.focus_get() is entry:
                 overlay.place_forget()
             else:
-                overlay.place(x=self.px(5), y=self.px(2), relheight=0.85)
+                # where the entry draws its own text, so the hint lines up with typed values
+                overlay.place(x=entry.bbox(0)[0], y=self.px(2), relheight=0.85)
 
         var.trace_add("write", update)
+        entry.bind("<Configure>", update, add="+")
         entry.bind("<FocusIn>", update, add="+")
         entry.bind("<FocusOut>", update, add="+")
         overlay.bind("<Button-1>", lambda _e: entry.focus_set())
         update()
 
     def _choices(self, s: vs.Setting, hint: str = "") -> list[str] | None:
-        """The values of a drop-down for this setting (the first one leaves the setting out), or None for a text
-        field."""
-        first = f"({hint})" if hint else ""
+        """The values of a drop-down for this setting, or None for a text field. Without a default, the first value
+        leaves the setting out; with one, picking the default does."""
+        first = [] if vd.format_value(s, s.default) else [f"({hint})" if hint else ""]
         if s.kind == vs.ENUM:
-            return [first] + [vd.format_value(s, v) for v in s.choice_values()]
+            return first + [vd.format_value(s, v) for v in s.choice_values()]
         if s.kind == vs.BOOL:
-            return [first, "true", "false"]
+            return first + ["true", "false"]
         d = self.design
         if d is not None and s.kind == vs.LINKREF:
-            return [first] + d.names("links")
+            return first + d.names("links")
         if d is not None and s.kind == vs.ACTREF:
-            return [first] + d.names("actuators")
+            return first + d.names("actuators")
         return None
 
     def _bind_help(self, widget: tk.Misc, s: vs.Setting) -> None:
@@ -976,23 +943,20 @@ class VehiclesTab(ttk.Frame):
 
     # -- tables, maps, unknown keys
     def _table(self, parent: tk.Misc, s: vs.Setting, rows: list, where: tuple, row: int, bt: vs.BlockType | None) -> int:
-        """The form of a table setting: one box per row, each with a Remove button, and an Add button."""
-        frame = ttk.LabelFrame(parent, text=s.title + (" *" if s.required else ""))
-        frame.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(self.px(4), self.px(4)))
+        """The form of a table setting: each row under its own heading, with a Remove button, then an Add button."""
+        frame = self._section(parent, s.title + ("*" if s.required else ""), row, s)
         frame.columnconfigure(0, weight=1)
-        self._bind_help(frame, s)
+        state = "disabled" if self._read_only() else "normal"
         for i, item in enumerate(rows):
-            sub = ttk.LabelFrame(frame, text=f"{self._singular(s.title)} {i + 1}")
-            sub.grid(row=i, column=0, sticky="ew", pady=self.px(3))
-            sub.columnconfigure(1, weight=1)
+            sub = self._section(frame, f"{self._singular(s.title)} {i + 1}", 2 * i, muted=True)
             self._form(sub, s.children, item if isinstance(item, dict) else {}, where + (i,), 0, bt)
             remove = ttk.Button(sub, text="Remove this entry", command=lambda idx=i, w=where: self._remove_row(w, idx),
-                                state="disabled" if self._read_only() else "normal")
-            remove.grid(row=999, column=0, columnspan=3, sticky="e", pady=(self.px(4), 0))
-        add = ttk.Button(frame, text=f"Add {self._singular(s.title).lower()}",
-                         command=lambda st=s, w=where: self._add_row(st, w), state="disabled" if self._read_only() else "normal")
-        add.grid(row=len(rows), column=0, sticky="w", pady=(self.px(4), 0))
-        return row + 1
+                                state=state, style="Small.TButton")
+            remove.grid(row=999, column=0, columnspan=3, sticky="w", pady=(self.px(2), 0))
+        add = ttk.Button(frame, text=f"Add {self._singular(s.title).lower()}", style="Small.TButton",
+                         command=lambda st=s, w=where: self._add_row(st, w), state=state)
+        add.grid(row=2 * len(rows), column=0, sticky="w", pady=(self.px(4), 0))
+        return row + 2
 
     @staticmethod
     def _singular(title: str) -> str:
@@ -1007,7 +971,7 @@ class VehiclesTab(ttk.Frame):
         try:
             d.append_row(ref, where, row_template(s))
         except vd.DesignError as exc:
-            messagebox.showwarning("MRRSimulator", str(exc))
+            messagebox.showwarning("MRRSimulator", str(exc), parent=self)
             return
         self._after_edit(structural=True)
 
@@ -1034,6 +998,7 @@ class VehiclesTab(ttk.Frame):
             picker = ttk.Combobox(frame, values=names, state="readonly", width=24)
             picker.grid(row=1, column=0, sticky="w", pady=(self.px(4), 0))
             picker.set("Add a known parameter...")
+            self._wheel_scrolls(picker)
 
             def add(_e=None) -> None:
                 name = picker.get()
@@ -1052,7 +1017,7 @@ class VehiclesTab(ttk.Frame):
                 try:
                     parsed[name.strip()] = vd.parse_number(raw, name.strip())
                 except vd.DesignError as exc:
-                    messagebox.showwarning("MRRSimulator", f"{line.strip()}: {exc}")
+                    messagebox.showwarning("MRRSimulator", f"{line.strip()}: {exc}", parent=self)
                     return
                 if parsed[name.strip()] is None:
                     parsed.pop(name.strip())
@@ -1074,9 +1039,7 @@ class VehiclesTab(ttk.Frame):
         extra = [k for k in obj if k not in known and k not in skip and not k.startswith("$")]
         if not extra:
             return
-        frame = ttk.LabelFrame(parent, text="Other settings in this file")
-        frame.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(self.px(8), 0))
-        frame.columnconfigure(1, weight=1)
+        frame = self._section(parent, "Other settings in this file", row)
         for i, key in enumerate(extra):
             hint = f"the simulator reads '{legacy[key].key}' instead" if key in legacy else "not a known setting (kept as it is)"
             ttk.Label(frame, text=key).grid(row=i, column=0, sticky="w", padx=(0, self.px(8)))
@@ -1095,7 +1058,7 @@ class VehiclesTab(ttk.Frame):
         try:
             value = json.loads(text)
         except ValueError:
-            messagebox.showwarning("MRRSimulator", f"{key}: not valid JSON.")
+            messagebox.showwarning("MRRSimulator", f"{key}: not valid JSON.", parent=self)
             self._render_form()
             return
         if d.get(ref).get(key) != value:
@@ -1118,7 +1081,7 @@ class VehiclesTab(ttk.Frame):
         if d is None or ref is None or d.provided or self._building:
             return False
         try:
-            if text.startswith("(default") or text == "(optional)":
+            if text == "(optional)":
                 text = ""
             if s.kind == vs.LIST:
                 items = [t.strip() for t in text.split(",") if t.strip()]
@@ -1126,6 +1089,11 @@ class VehiclesTab(ttk.Frame):
             else:
                 value = vd.parse_value(s, text)
             current = d.get_value(ref, path)
+            if value is not None and value == s.default and value != current:
+                value = None  # a default is left out of the file, as the simulator uses it anyway
+            default = vd.format_value(s, s.default)
+            if value is None and default and path in self.fields:
+                self.fields[path].var.set(default)  # an emptied field shows the default again
             if value == current and type(value) is type(current):
                 return True
             if path == (vs.name_key(ref.section),) and not ref.single and value is not None:  # the part's name
@@ -1133,7 +1101,7 @@ class VehiclesTab(ttk.Frame):
             else:
                 d.set_value(ref, path, value)
         except vd.DesignError as exc:
-            messagebox.showwarning("MRRSimulator", str(exc))
+            messagebox.showwarning("MRRSimulator", str(exc), parent=self)
             self._render_form()
             return False
         controls = any(x.when and x.when[0] == s.key for x in self._siblings_of(path)) or s.kind == vs.ENUM
@@ -1163,6 +1131,7 @@ class VehiclesTab(ttk.Frame):
         which settings apply) the form."""
         self._validate()
         self._refresh_tree()
+        self._show_model()
         if structural:
             self._render_form()
         else:
@@ -1171,48 +1140,20 @@ class VehiclesTab(ttk.Frame):
         self._refresh_side()
         self._update_state()
 
-    def apply_json(self) -> None:
-        """Replace the design with what the JSON editor holds (one undo step)."""
-        d = self.design
-        if d is None or d.provided:
-            return
-        try:
-            doc = json.loads(scenecheck.strip_jsonc(self.json_editor.get("1.0", "end")))
-            d.replace_document(doc)
-        except (ValueError, vd.DesignError) as exc:
-            messagebox.showerror("MRRSimulator", f"The JSON could not be applied: {exc}")
-            return
-        self._keep_current_valid()
-        self._refresh_all()
-
-    # -------------------------------------------------------------------------- problems and preview
+    # ---------------------------------------------------------------------------------------- problems
     def _refresh_side(self) -> None:
-        """Fill the Problems list and the JSON tabs from the design and the last validation."""
-        d = self.design
+        """Fill the Problems list from the last validation of the design."""
         self.problems.delete(*self.problems.get_children())
         self._issues.clear()
-        text = ""
-        if d is not None:
-            order = {"error": 0, "warning": 1, "info": 2}
-            found = sorted(self._found, key=lambda i: order[i.level])
-            for issue in found:
-                item = self.problems.insert("", "end", text=f"{issue.level.upper():8}{issue.message}", tags=(issue.level,))
-                self._issues[item] = issue
-            if not found:
-                self.problems.insert("", "end", text="No problems found.", tags=("info",))
-            errors = sum(1 for i in found if i.level == "error")
-            warnings = sum(1 for i in found if i.level == "warning")
-            self.bottom.tab(0, text=f"Problems ({errors} errors, {warnings} warnings)" if errors or warnings else "Problems")
-            text = json.dumps(d.doc, indent=2)
-        else:
-            self.bottom.tab(0, text="Problems")
-        self.preview.configure(state="normal")
-        self.preview.delete("1.0", "end")
-        self.preview.insert("1.0", text)
-        self.preview.configure(state="disabled")
-        if self.focus_get() is not self.json_editor:
-            self.json_editor.delete("1.0", "end")
-            self.json_editor.insert("1.0", text)
+        if self.design is None:
+            return
+        order = {"error": 0, "warning": 1, "info": 2}
+        found = sorted(self._found, key=lambda i: order[i.level])
+        for issue in found:
+            item = self.problems.insert("", "end", text=f"{issue.level.upper():8}{issue.message}", tags=(issue.level,))
+            self._issues[item] = issue
+        if not found:
+            self.problems.insert("", "end", text="No problems found.", tags=("info",))
 
     def _goto_problem(self) -> None:
         """A problem double-clicked: select its block and put the focus on its setting."""
@@ -1220,6 +1161,11 @@ class VehiclesTab(ttk.Frame):
         issue = self._issues.get(chosen[0]) if chosen else None
         if issue is not None and issue.ref is not None:
             self.select_block(issue.ref)
+            bt = self.design.block_type(issue.ref) if self.design else None
+            hidden = [title for title, keys in (vs.categories(bt) if bt else ()) if title in self._collapsed
+                      and issue.path and issue.path[0] in keys]
+            if hidden:
+                self._toggle_category(hidden[0])
             field = self.fields.get(tuple(issue.path))
             if field is not None:
                 field.widget.focus_set()
@@ -1237,10 +1183,6 @@ class VehiclesTab(ttk.Frame):
         enable(self.duplicate_button, d is not None)
         enable(self.rename_button, editable)
         enable(self.delete_button, editable)
-        enable(self.use_button, d is not None)
-        enable(self.copy_json_button, d is not None)
-        enable(self.open_folder_button, d is not None)
-        enable(self.add_button, editable)
         enable(self.remove_button, bool(has_block))
         enable(self.copy_button, bool(has_block))
         enable(self.up_button, bool(has_block))
@@ -1249,8 +1191,6 @@ class VehiclesTab(ttk.Frame):
         enable(self.redo_button, bool(editable and d.can_redo))
         enable(self.save_button, bool(editable and d.dirty))
         enable(self.revert_button, bool(editable and d.dirty))
-        enable(self.apply_button, editable)
-        enable(self.fix_button, bool(editable and d.legacy_count()))
         if d is None:
             self.banner.configure(text="")
         elif d.provided:
@@ -1263,6 +1203,4 @@ class VehiclesTab(ttk.Frame):
         else:
             self.banner.grid_remove()
         if d is not None:
-            marker = " *" if d.dirty else ""
-            self.vehicle_frame.configure(text=f"Vehicle: {d.name}{marker}")
-        self.use_button.configure(text="Use the provided vehicle when running" if d is not None and d.provided else "Use when running")
+            self.vehicle_panel.set_title("Vehicle", f"Vehicle: {d.name}{' *' if d.dirty else ''}")

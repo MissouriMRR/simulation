@@ -75,6 +75,84 @@ class Shared(WindowTest):
         self.assertIsNotNone(self.submenu("View").index("end"))
         self.assertEqual(self.submenu("Help").entrycget(0, "label"), "Documentation")
 
+    def test_view_vehicle_opens_the_vehicle_window_or_brings_it_to_the_front(self):
+        self.root.deiconify()                                               # it is shown over the main window
+        vehicle_window = self.app.vehicle_window
+        self.assertFalse(vehicle_window.winfo_ismapped())                   # made with the main window, hidden
+        self.assertEqual(self.submenu("View").entrycget(0, "label"), "Vehicle")
+        self.submenu("View").invoke("Vehicle")
+        self.root.update()
+        self.assertTrue(vehicle_window.winfo_ismapped())
+        self.assertEqual(vehicle_window.title(), "Vehicle")
+        with mock.patch.object(vehicle_window, "lift") as lift:
+            self.submenu("View").invoke("Vehicle")                           # open: to the front
+        lift.assert_called_once()
+        self.root.tk.call(vehicle_window.protocol("WM_DELETE_WINDOW"))     # its close button only hides it
+        self.root.update()
+        self.assertFalse(vehicle_window.winfo_ismapped())
+        self.assertTrue(vehicle_window.winfo_exists())
+
+    def test_the_vehicle_window_stays_in_front_when_the_main_window_takes_the_front(self):
+        """It opened behind the main window: the main window was made active again as the View menu closed."""
+        self.root.deiconify()
+        self.app.vehicle_window.show()
+        self.root.update()
+        self.root.lift()                                                   # what the menu closing did
+        self.root.focus_force()
+        for _ in range(8):
+            self.root.update()
+        above = self.root.tk.call("wm", "stackorder", str(self.app.vehicle_window), "isabove", str(self.root))
+        self.assertTrue(int(above))
+
+    def test_the_vehicle_window_can_be_minimized_and_maximized_and_has_its_own_taskbar_button(self):
+        import ctypes
+
+        self.root.deiconify()
+        self.app.vehicle_window.show()
+        self.root.update()
+        hwnd = int(self.app.vehicle_window.wm_frame(), 16)
+        user32 = ctypes.windll.user32
+        user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        style, ex_style = user32.GetWindowLongPtrW(hwnd, -16), user32.GetWindowLongPtrW(hwnd, -20)
+        self.assertTrue(style & 0x00020000 and style & 0x00010000)          # WS_MINIMIZEBOX, WS_MAXIMIZEBOX
+        self.assertTrue(ex_style & 0x00040000)                               # WS_EX_APPWINDOW
+        self.app.vehicle_window.state("zoomed")
+        self.root.update()
+        self.assertEqual(self.app.vehicle_window.state(), "zoomed")
+        self.app.vehicle_window.iconify()
+        self.root.update()
+        self.assertEqual(self.app.vehicle_window.state(), "iconic")
+        self.app.vehicle_window.show()                                       # View > Vehicle brings it back
+        self.root.update()
+        self.assertTrue(self.app.vehicle_window.winfo_ismapped())
+
+    def test_the_vehicle_window_opens_at_85_percent_with_the_main_windows_panel_sizes(self):
+        self.root.deiconify()
+        self.app.vehicle_window.show()
+        for _ in range(8):
+            self.root.update()
+        room = self.app._room()
+        want = [min(int(self.app.px(n) * 0.85), r) for n, r in zip(window.START_SIZE, room)]
+        got = [self.app.vehicle_window.winfo_width(), self.app.vehicle_window.winfo_height()]
+        self.assertEqual(got, want)
+        sizes = window.model.default_sizes(self.app.scale)
+        designer = self.app.vehicles_tab
+        left, right = designer.vehicle_panel.master, designer.settings_panel.master
+        self.assertEqual((left.winfo_width(), right.winfo_width()), (sizes["left"], sizes["right"]))
+        self.assertEqual(designer.bottom.master.winfo_height(), sizes["bottom"])
+
+    def test_a_saved_layout_with_the_old_vehicles_panel_loses_it(self):
+        self.root.destroy()
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        layout = window.model.default_layout(window.PANELS)
+        layout.areas["center"].panels.insert(1, "vehicles")
+        (self.workdir / "layout.json").write_text(json.dumps(window.model.to_json(layout)), encoding="utf-8")
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.app = window.App(self.root, self.cfg)
+        self.assertEqual(self.app.dock.layout.areas["center"].panels, ["simulator", "run_settings"])
+        self.assertNotIn("vehicles", self.app.dock.view_vars)
+
     def test_help_documentation_opens_the_docs_in_the_browser(self):
         with mock.patch.object(window.webbrowser, "open") as browser:
             self.submenu("Help").invoke("Documentation")
@@ -153,8 +231,8 @@ class Shared(WindowTest):
         no_border.assert_called_once()  # its window has no frame line
         rows = [r for r in bar.popup.winfo_children() if r.winfo_children()]
         self.assertEqual([r.winfo_children()[1].cget("text") for r in rows],
-                         ["Scripts", "Simulator", "Vehicles", "Run settings", "Console", "Values", "Reset layout"])
-        self.assertEqual([r.winfo_children()[0].cget("text") for r in rows], [menubar.CHECK] * 6 + [""])
+                         ["Vehicle", "Scripts", "Simulator", "Run settings", "Console", "Values", "Reset layout"])
+        self.assertEqual([r.winfo_children()[0].cget("text") for r in rows], [""] + [menubar.CHECK] * 5 + [""])
         self.assertEqual(str(bar.popup.cget("background")), dark["SURFACE"])
         console = next(e for e in bar.menus["View"].entries if e.get("label") == "Console")
         bar.choose(console)  # closes the menu, then the panel
@@ -174,10 +252,10 @@ class Shared(WindowTest):
     def test_the_default_layout_puts_scripts_left_the_work_in_the_center_console_below_and_values_right(self):
         areas = {name: (area.panels, area.active) for name, area in self.app.dock.layout.areas.items()}
         self.assertEqual(areas, {"left": (["scripts"], "scripts"),
-                                 "center": (["simulator", "vehicles", "run_settings"], "run_settings"),
+                                 "center": (["simulator", "run_settings"], "run_settings"),
                                  "right": (["values"], "values"), "bottom": (["console"], "console")})
         self.assertEqual([t.title.cget("text") for t in self.app.dock.center.tabs.values()],
-                         ["Simulator", "Vehicles", "Run settings"])
+                         ["Simulator", "Run settings"])
 
     def test_the_toolbar_is_above_the_dock_and_the_status_bar_below(self):
         self.root.deiconify()
@@ -240,13 +318,13 @@ class Shared(WindowTest):
         self.assertGreaterEqual(min_w, min(self.root.winfo_reqwidth(), room_w) - 1)
         self.assertGreaterEqual(min_h, min(self.root.winfo_reqheight(), room_h) - 1)
 
-    def test_the_vehicles_panel_and_run_settings_share_the_design_library(self):
+    def test_the_vehicle_window_and_run_settings_share_the_design_library(self):
         self.assertIs(self.app.vehicles_tab.library, self.app.library)
         self.assertIs(self.app.run_settings.library, self.app.library)
 
     def test_the_layout_and_the_window_place_are_saved_and_a_new_window_opens_with_them(self):
         self.app.dock.move("console", "right", 0)
-        self.app.dock.close("vehicles")
+        self.app.dock.close("simulator")
         self.root.geometry("1000x700+30+40")
         self.root.deiconify()
         for _ in range(8):
@@ -254,7 +332,7 @@ class Shared(WindowTest):
         self.app.save_layout()
         saved = json.loads((self.workdir / "layout.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["areas"]["right"]["panels"], ["console", "values"])
-        self.assertEqual(saved["closed"], {"vehicles": "center"})
+        self.assertEqual(saved["closed"], {"simulator": "center"})
         self.assertTrue(saved["geometry"].startswith("1000x700"))
         self.root.destroy()
         self.root = tk.Tk()
@@ -262,7 +340,7 @@ class Shared(WindowTest):
         with mock.patch.object(window.embed, "on_a_monitor", return_value=True):
             self.app = window.App(self.root, self.cfg)
         self.assertEqual(self.app.dock.layout.areas["right"].panels, ["console", "values"])
-        self.assertFalse(self.app.dock.view_vars["vehicles"].get())   # unchecked in the View menu
+        self.assertFalse(self.app.dock.view_vars["simulator"].get())  # unchecked in the View menu
         self.root.deiconify()
         for _ in range(8):
             self.root.update()

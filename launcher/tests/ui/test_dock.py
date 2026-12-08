@@ -78,20 +78,20 @@ class Dock(WindowTest):
         menu = self.root.nametowidget(self.root["menu"])
         view = self.root.nametowidget(menu.entrycget("View", "menu"))
         titles = [view.entrycget(i, "label") for i in range(view.index("end") + 1) if view.type(i) != "separator"]
-        self.assertEqual(titles, ["Scripts", "Simulator", "Vehicles", "Run settings", "Console", "Values", "Reset layout"])
-        view.invoke(titles.index("Console"))
+        self.assertEqual(titles, ["Vehicle", "Scripts", "Simulator", "Run settings", "Console", "Values", "Reset layout"])
+        view.invoke("Console")
         self.settle()
         self.assertEqual(self.shown_in("console"), str(self.dock.bottom.body))
         self.assertTrue(self.dock.view_vars["console"].get())
-        view.invoke(titles.index("Console"))  # unchecking it closes it again
+        view.invoke("Console")  # unchecking it closes it again
         self.assertEqual(self.dock.layout.area_of("console"), None)
 
     def test_the_close_mark_on_a_tab_closes_it(self):
-        tab = self.dock.center.tabs["vehicles"]
+        tab = self.dock.center.tabs["simulator"]
         tab.close.event_generate("<ButtonRelease-1>")
         self.settle()
-        self.assertEqual(self.dock.layout.closed, {"vehicles": "center"})
-        self.assertEqual(list(self.dock.center.tabs), ["simulator", "run_settings"])
+        self.assertEqual(self.dock.layout.closed, {"simulator": "center"})
+        self.assertEqual(list(self.dock.center.tabs), ["run_settings"])
 
     def test_reset_layout_puts_every_panel_back(self):
         start = {n: list(a.panels) for n, a in self.dock.layout.areas.items()}
@@ -126,6 +126,18 @@ class Dock(WindowTest):
         self.assertEqual(self.dock.layout.areas["left"].size, self.dock.left.winfo_width())
         self.assertGreater(self.dock.layout.areas["left"].size, x + 30)
 
+    def test_a_sash_dragged_with_the_mouse_moves_on_release_and_is_remembered(self):
+        split, x = self.dock.outer, self.dock.outer.sashpos(0)
+        y = split.winfo_height() // 2
+        split.event_generate("<ButtonPress-1>", x=x + 1, y=y)
+        split.event_generate("<B1-Motion>", x=x + 61, y=y)
+        self.settle()
+        self.assertEqual(split.sashpos(0), x)
+        split.event_generate("<ButtonRelease-1>", x=x + 61, y=y)
+        self.settle()
+        self.assertEqual(split.sashpos(0), x + 60)
+        self.assertEqual(self.dock.layout.areas["left"].size, self.dock.left.winfo_width())
+
     def drag(self, panel, to_x, to_y, release=True):
         """Press a tab, pull it past the threshold, move it to the screen point (to_x, to_y) and let go there."""
         tab = next(a.tabs[panel] for a in self.dock.areas.values() if panel in a.tabs).title
@@ -141,7 +153,7 @@ class Dock(WindowTest):
     def test_dragging_a_tab_to_another_areas_strip_puts_it_between_the_tabs_there(self):
         first = self.dock.center.tabs["simulator"]
         self.drag("console", first.winfo_rootx() + first.winfo_width() - 3, first.winfo_rooty() + 5)  # right half of the first
-        self.assertEqual(self.dock.layout.areas["center"].panels, ["simulator", "console", "vehicles", "run_settings"])
+        self.assertEqual(self.dock.layout.areas["center"].panels, ["simulator", "console", "run_settings"])
         self.assertTrue(self.dock.is_showing("console"))
         self.assertEqual([str(p) for p in self.dock.middle.panes()], [str(self.dock.center)])  # the bottom emptied and left
 
@@ -163,16 +175,16 @@ class Dock(WindowTest):
         self.assertEqual(self.dock._hints, [])
 
     def test_a_short_pull_is_a_click_and_esc_cancels_a_drag(self):
-        tab = self.dock.center.tabs["vehicles"].title
+        tab = self.dock.center.tabs["simulator"].title
         x, y = tab.winfo_rootx() + 5, tab.winfo_rooty() + 5
         tab.event_generate("<ButtonPress-1>", rootx=x, rooty=y)
         tab.event_generate("<B1-Motion>", rootx=x + 2, rooty=y + 1)
         tab.event_generate("<ButtonRelease-1>", rootx=x + 2, rooty=y + 1)
         self.settle()
-        self.assertTrue(self.dock.is_showing("vehicles"))      # pressed: shown, and not moved
-        self.assertEqual(self.dock.layout.areas["center"].panels, ["simulator", "vehicles", "run_settings"])
+        self.assertTrue(self.dock.is_showing("simulator"))     # pressed: shown, and not moved
+        self.assertEqual(self.dock.layout.areas["center"].panels, ["simulator", "run_settings"])
         body = self.dock.left.body
-        self.drag("vehicles", body.winfo_rootx() + 20, body.winfo_rooty() + 60, release=False)
+        self.drag("simulator", body.winfo_rootx() + 20, body.winfo_rooty() + 60, release=False)
         self.assertIsNotNone(self.dock._indicator)
         self.dock.cancel_drag()                                 # what Esc does
         self.dock.release()
@@ -182,7 +194,7 @@ class Dock(WindowTest):
 
     def test_esc_is_bound_only_while_dragging(self):
         body = self.dock.left.body
-        self.drag("vehicles", body.winfo_rootx() + 20, body.winfo_rooty() + 60, release=False)
+        self.drag("simulator", body.winfo_rootx() + 20, body.winfo_rooty() + 60, release=False)
         self.assertTrue(self.root.bind("<Escape>"))
         with mock.patch.object(self.dock, "move") as move:
             self.dock.cancel_drag()

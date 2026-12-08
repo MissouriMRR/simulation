@@ -1,4 +1,4 @@
-"""Vehicle designs: the model behind the Vehicles tab (no tkinter, so it can be tested without a window).
+"""Vehicle designs: the model behind the Vehicle window (no tkinter, so it can be tested without a window).
 
 A design is a Project AirSim robot config. `Design` holds one as a plain dict and edits it as *blocks*: the vehicle's
 own settings, the controller, and lists of links, joints, actuators and sensors. Every edit can be undone. `issues()`
@@ -25,7 +25,7 @@ from . import vehicle_schema as vs
 
 SUFFIX = ".jsonc"
 SHIPPED_DIR = "designs"  # beside the provided vehicles (sim_config): designs every student gets a copy of
-HEADER = "// MRRSimulator vehicle design (a Project AirSim robot config). Edit it in the Vehicles tab of the MRRSimulator window.\n"
+HEADER = "// MRRSimulator vehicle design.\n"
 MAX_NAME = 60
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 STRUCTURE = ("links", "joints", "controller", "actuators", "sensors")  # how a vehicle is arranged, not settings of it
@@ -221,14 +221,6 @@ class Design:
             self._position += 1
             self.doc = json.loads(self._history[self._position])
 
-    def replace_document(self, doc: dict) -> None:
-        """Swap the whole design (the raw JSON editor); one undo step."""
-        self._writable()
-        if not isinstance(doc, dict):
-            raise DesignError("A vehicle design is a JSON object.")
-        self.doc = doc
-        self._commit()
-
     # --------------------------------------------------------------------------------------- blocks
     def count(self, section: str) -> int:
         """How many blocks a section has (1 for the vehicle and the controller)."""
@@ -280,10 +272,6 @@ class Design:
     def block_type(self, ref: BlockRef) -> vs.BlockType | None:
         """The catalog's description of this block; None for a type the catalog does not know."""
         return vs.block_type(ref.section, str(self.get(ref).get("type", "")))
-
-    def legacy_count(self) -> int:
-        """How many keys Fix spellings would rename (found on a copy; the design is not changed)."""
-        return Design(copy.deepcopy(self.doc)).fix_legacy()
 
     def name_of(self, ref: BlockRef) -> str:
         """The block's name ("Vehicle" for the vehicle itself)."""
@@ -530,47 +518,10 @@ class Design:
             holder[key] = new
         self._commit()
 
-    # ------------------------------------------------------------------------------------- legacy keys
-    def fix_legacy(self) -> int:
-        """Rename keys the docs/schema spell differently from the code to what the simulator reads. Returns how many."""
-        self._writable()
-        fixed = 0
-
-        def fix(obj: dict, settings: tuple[vs.Setting, ...]) -> None:
-            nonlocal fixed
-            for s in settings:
-                for old in s.legacy:
-                    if s.kind != vs.ENUM and old in obj and s.key not in obj:
-                        obj[s.key] = obj.pop(old)
-                        fixed += 1
-                if s.kind == vs.ENUM and s.legacy and obj.get(s.key) in s.legacy:
-                    obj[s.key] = str(obj[s.key]).replace("-", "_")
-                    fixed += 1
-                value = obj.get(s.key)
-                if s.kind == vs.GROUP and isinstance(value, dict):
-                    fix(value, s.children)
-                elif s.kind == vs.TABLE and isinstance(value, list):
-                    for row in value:
-                        if isinstance(row, dict):
-                            fix(row, s.children)
-        for ref in self.blocks():
-            bt = self.block_type(ref)
-            if bt:
-                fix(self.get(ref), bt.settings)
-        if fixed:
-            self._commit()
-        return fixed
-
     # ---------------------------------------------------------------------------------- saving
     def dumps(self) -> str:
         """The design as the text of its file: a one-line header, then the JSON."""
         return HEADER + json.dumps(self.doc, indent=2) + "\n"
-
-    def airsim_json(self) -> str:
-        """The robot config as Project AirSim reads it: this design without the launcher's own settings (the camera's
-        picture stream), as plain JSON that can be pasted into a robot config file. The ArduPilot UDP ports are the
-        ones of vehicle 0; the launcher gives every further vehicle its own."""
-        return json.dumps(camerastream.strip(self.doc), indent=2) + "\n"
 
     # --------------------------------------------------------------------------------- validation
     def issues(self) -> list[Issue]:
@@ -677,7 +628,9 @@ def _check_ardupilot(issues: list[Issue], design: Design) -> None:
     rotors = design._rotor_names()
     settings = controller.get("ardupilot-settings")
     entries = settings.get("actuator-order") if isinstance(settings, dict) else None
-    order = [e.get("id") for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+    # an entry with no rotor named yet is left out: its rotor counts as unlisted
+    listed = entries if isinstance(entries, list) else []
+    order = [e["id"] for e in listed if isinstance(e, dict) and isinstance(e.get("id"), str)]
     if rotors and sorted(order) != sorted(rotors):
         repeated = sorted({n for n in order if order.count(n) > 1})
         unused = [n for n in rotors if n not in order]
@@ -776,7 +729,7 @@ def _check_object(issues: list[Issue], ref: BlockRef | None, title: str, path: t
             continue
         if key in legacy:
             issues.append(Issue("warning", f"{title}: {'.'.join(map(str, path + (key,)))}: the simulator does not read "
-                                           f"'{key}'; it reads '{legacy[key].key}'. Use Fix spellings to rename it.", ref, path + (key,)))
+                                           f"'{key}'; it reads '{legacy[key].key}'.", ref, path + (key,)))
         else:
             issues.append(Issue("info", f"{title}: {'.'.join(map(str, path + (key,)))}: not a known setting; kept as it is "
                                         f"(the simulator ignores keys it does not know).", ref, path + (key,)))

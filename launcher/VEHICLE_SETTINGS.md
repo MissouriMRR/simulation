@@ -1,6 +1,6 @@
 # Vehicle settings: where they come from and where the sources disagree
 
-The Vehicles tab shows every setting of a Project AirSim robot config. This page records how the list was
+The Vehicle window (View > Vehicle) shows every setting of a Project AirSim robot config. This page records how the list was
 made, and what was found when the documentation, the JSON schema and the simulator's code were compared.
 The data lives in `launcher/mrrsim/designs/vehicle_schema.py`; `launcher/tests/test_vehicle_schema.py` keeps it
 complete.
@@ -11,7 +11,7 @@ image is built from).
 ## Settings the docs list under a different name than the code reads
 
 The simulator ignores a key it does not know, without a message. A config that follows the docs for these has the
-setting silently left at its default. The Vehicles tab lists each as a warning, and **Fix spellings** renames them.
+setting silently left at its default. The Vehicle window lists each as a warning.
 
 | Part | Docs / JSON schema / examples say | The code reads |
 |---|---|---|
@@ -29,8 +29,7 @@ setting silently left at its default. The Vehicles tab lists each as a warning, 
 | Controller `type` | the schema lists `ackermann` under `airframe-setup` | rovers read it as `vehicle-setup` of the Simple Drive controller |
 
 The provided vehicle (`sim_config/robot_ardu_quadrotor.jsonc`) has `use-distance-sensor`, so that setting has
-never had an effect there. It is `false`, which is also the default, so nothing flies differently; the design
-copy has it renamed by **Fix spellings**.
+never had an effect there. It is `false`, which is also the default, so nothing flies differently.
 
 ## Documented, but the code never reads it
 
@@ -58,7 +57,7 @@ connection and id settings. The catalog gives each a label and, where the C++ he
 
 ## Where the example configs are wrong
 
-All 53 robot configs in Project AirSim's client examples open in the Vehicles tab with no errors. The warnings
+All 53 robot configs in Project AirSim's client examples open in the Vehicle window with no errors. The warnings
 found, grouped:
 
 - `pressure-factor-sigma` / `uncorrelated-noise-sigma` in 18 of them

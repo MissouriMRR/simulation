@@ -10,7 +10,7 @@ this writes, next to the originals:
 Vehicle 0 keeps the original robot config Generated files carry a GENERATED marker in a comment and are
 overwritten on every run.
 
-With a `design` (a vehicle made in the Vehicles tab: its slug and its robot-config dict) the design is the template
+With a `design` (a vehicle made in the Vehicle window: its slug and its robot-config dict) the design is the template
 instead of the robot config named by the scene: every vehicle gets robot_design_<slug>[_<k>].jsonc, vehicle 0 included,
 and the scene is scene_ardupilot_<N>quadrotors[...]_design_<slug>.jsonc.
 
@@ -68,7 +68,7 @@ def _dumps(doc: dict) -> str:
 
 def _design_advice(slug: str) -> str:
     """What a generated file says about changing a file that comes from a vehicle design."""
-    return f"Edit the vehicle design {slug!r} in the Vehicles tab and run again instead of editing this file."
+    return f"Edit the vehicle design {slug!r} in the Vehicle window and run again instead of editing this file."
 
 
 # === NAMES ====================================================================

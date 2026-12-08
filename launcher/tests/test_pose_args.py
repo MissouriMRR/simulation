@@ -231,7 +231,6 @@ class Generator(Base):
     def test_it_works_with_a_vehicle_design(self):
         doc = scenecheck.load_jsonc(SIM / ROBOT)
         design = vd.Design(doc)
-        design.fix_legacy()
         name = scenegen.generate(self.dir, BASE, 2, design=("my_quad", design.doc), pose=Pose((3.0, 4.0, -5.0), (0.0, 0.0, 30.0)))
         self.assertIn("design_my_quad", name)
         self.assertIn(Pose((3.0, 4.0, -5.0), (0.0, 0.0, 30.0)).tag(), name)

@@ -17,6 +17,7 @@ IS_WINDOWS = os.name == "nt"
 
 GWL_STYLE = -16
 GWL_EXSTYLE = -20
+GWLP_HWNDPARENT = -8  # a top-level window's owner
 WS_CHILD, WS_VISIBLE = 0x40000000, 0x10000000
 WS_POPUP, WS_CAPTION, WS_THICKFRAME, WS_SYSMENU = 0x80000000, 0x00C00000, 0x00040000, 0x00080000
 WS_MINIMIZEBOX, WS_MAXIMIZEBOX, WS_BORDER, WS_DLGFRAME = 0x00020000, 0x00010000, 0x00800000, 0x00400000
@@ -152,6 +153,16 @@ def no_border(hwnd: int) -> None:
     """No frame line around this pop-up window: Windows 11 draws a thin light one around every window (Windows 10 has
     none to remove)."""
     _dwm_set(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE)
+
+
+def keep_in_front_of(hwnd: int, owner: int) -> None:
+    """Make the top-level window `hwnd` owned by `owner`, so Windows always keeps it in front of it, while it keeps
+    its minimize and maximize buttons and its own taskbar button (Tk's `wm transient` takes both away)."""
+    if not IS_WINDOWS:
+        return
+    user32.SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner)
+    user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_APPWINDOW)
+    user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
 
 
 def on_a_monitor(x: int, y: int, width: int, height: int) -> bool:

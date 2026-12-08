@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from tkinter import ttk
 from typing import Callable
 
-from ..common import colors
+from ..common import colors, splits
+from ..common.panels import PanelTab
 from ..simulator import embed
 from . import model
 
@@ -36,17 +37,12 @@ class Drag:
     target: tuple[str, int] | None = None  # (area, index) the tab would be dropped at
 
 
-class Tab(tk.Frame):
+class Tab(PanelTab):
     """A tab of an area's strip: a line along the top when active, the title, and the close mark."""
 
     def __init__(self, strip: tk.Misc, dock: "DockManager", spec: model.PanelSpec) -> None:
-        super().__init__(strip, background=colors.TAB_STRIP)
+        super().__init__(strip, spec.title, dock.font, dock.px)
         self.panel = spec.id
-        self.mark = tk.Frame(self, height=dock.px(2), background=colors.TAB_STRIP)
-        self.mark.pack(side="top", fill="x")
-        self.title = tk.Label(self, text=spec.title, font=dock.font, padx=dock.px(10), pady=dock.px(3),
-                              background=colors.TAB_STRIP)
-        self.title.pack(side="left")
         self.close = tk.Label(self, text=CLOSE_MARK, font=dock.font, padx=dock.px(4), background=colors.TAB_STRIP,
                               foreground=colors.MUTED, cursor="hand2")
         self.close.pack(side="left", padx=(0, dock.px(4)))
@@ -55,13 +51,6 @@ class Tab(tk.Frame):
             widget.bind("<B1-Motion>", dock.motion)
             widget.bind("<ButtonRelease-1>", dock.release)
         self.close.bind("<ButtonRelease-1>", lambda _e: dock.close(self.panel))
-
-    def style(self, active: bool) -> None:
-        back = colors.SURFACE if active else colors.TAB_STRIP
-        for widget in (self, self.title, self.close):
-            widget.configure(background=back)
-        self.title.configure(foreground=colors.TEXT if active else colors.MUTED)
-        self.mark.configure(background=colors.TAB_MARK if active else back)
 
 
 class DockArea(tk.Frame):
@@ -124,6 +113,7 @@ class DockManager:
         self.bottom = DockArea(self.middle, self, "bottom")
         self.areas = {"left": self.left, "center": self.center, "right": self.right, "bottom": self.bottom}
         for split in (self.outer, self.middle):  # a sash was dragged: remember the sizes
+            splits.resize_on_release(split, px)  # bound first: the sizes are recorded after it moved the sash
             split.bind("<ButtonRelease-1>", lambda _e: self.root.after_idle(self._record_sizes), add="+")
         self._drag: Drag | None = None
         self._indicator: tk.Toplevel | None = None

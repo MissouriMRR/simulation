@@ -1,4 +1,4 @@
-"""Camera -> UDP streams: the "Stream pictures to the script" setting of a camera in the Vehicles tab.
+"""Camera -> UDP streams: the "Stream pictures to the script" setting of a camera in the Vehicle window.
 
 The setting lives in the camera block of the design under STREAM_KEY. It is the launcher's own, not Project AirSim's, so
 it is taken out of the robot configs that are written for the simulator; what is left is a list of streams, one per

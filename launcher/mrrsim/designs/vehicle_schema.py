@@ -125,12 +125,12 @@ def mapping(key: str, label: str, catalog: tuple = (), **kw) -> Setting:
 
 
 # --------------------------------------------------------------------------------------------- shared parts
-ORIGIN = group("origin", "Position and rotation", (
+ORIGIN = group("origin", "Position/Rotation", (
     vec3("xyz", "Position", "0 0 0", unit="m", help="X Y Z in the parent's frame (NED: X forward, Y right, Z down)."),
     vec3("geo-point", "Position as latitude/longitude", unit="deg, deg, m",
          help="Latitude Longitude Altitude. Used instead of the position when present; converted using the scene's home point."),
-    vec3("rpy-deg", "Rotation (degrees)", "0 0 0", unit="deg", help="Roll Pitch Yaw. Used when 'rpy' is absent."),
-    vec3("rpy", "Rotation (radians)", unit="rad", help="Roll Pitch Yaw in radians. Wins over 'rpy-deg' when both are present."),
+    vec3("rpy-deg", "Rotation", "0 0 0", unit="deg", help="Roll Pitch Yaw. Used when 'rpy' is absent."),
+    vec3("rpy", "Rotation", unit="rad", help="Roll Pitch Yaw in radians. Wins over 'rpy-deg' when both are present."),
 ), help="Where this part is, relative to what it is attached to.")
 
 ORIGIN_REQUIRED = replace(ORIGIN, required=True)
@@ -697,6 +697,47 @@ VEHICLE = BlockType("vehicle", "", "Vehicle", "Vehicle", "Settings of the whole 
 BLOCK_TYPES = (VEHICLE, CONTROLLER, LINK, JOINT) + ACTUATORS + SENSORS
 SECTION_ORDER = ("vehicle", "controller", "links", "joints", "actuators", "sensors")
 LIST_SECTIONS = ("links", "joints", "actuators", "sensors")
+
+PLACEMENT = ("Placement", ("origin",))
+LIDAR_SCAN = ("lidar-type", "number-of-channels", "range", "points-per-second", "report-frequency",
+              "horizontal-rotation-frequency", "horizontal-fov-start-deg", "horizontal-fov-end-deg",
+              "vertical-rotation-frequency", "vertical-fov-upper-deg", "vertical-fov-lower-deg", "scan-rpy",
+              "distance-between-lasers", "angle-between-lasers-pitch-min", "angle-between-lasers-pitch-max",
+              "angle-between-lasers-yaw-min", "angle-between-lasers-yaw-max", "radial-scaling")
+# The Settings form's collapsible categories: (title, top-level keys in the order shown). Keys in none stay above them.
+CATEGORIES: dict[tuple[str, str], tuple[tuple[str, tuple[str, ...]], ...]] = {
+    ("sensors", "camera"): (("Placement & labels", ("origin", "annotation-settings", "gimbal")),
+                            ("Images", (camerastream.STREAM_KEY, "capture-interval", "capture-settings", "noise-settings")),
+                            ("Processing", ("post-process-model-settings",))),
+    ("sensors", "lidar"): (("Scan", LIDAR_SCAN),
+                           ("Output", ("disable-self-hits", "report-no-return-points", "no-return-point-value",
+                                       "report-point-cloud", "report-azimuth-elevation-range", "draw-debug-points")),
+                           PLACEMENT),
+    ("sensors", "barometer"): (("Pressure", ("qnh", "pressure_factor_sigma", "pressure-factor-tau", "uncorrelated_noise_sigma")),
+                               ("Timing", ("update-latency", "update-frequency", "startup-delay"))),
+    ("sensors", "magnetometer"): (("Noise", ("noise-sigma", "noise-bias", "scale-factor")), PLACEMENT),
+    ("sensors", "distance-sensor"): (("Measurement", ("min-distance", "max-distance", "report-frequency", "draw-debug-points")),
+                                     PLACEMENT),
+    ("sensors", "radar"): (("Detection", ("fov", "range-max", "range-resolution", "velocity-max", "velocity-resolution",
+                                          "rcs-adjust-factor", "masks")),
+                           ("Timing", ("detection-interval", "track-interval")),
+                           ("Display", ("draw-debug-points",)),
+                           PLACEMENT),
+    ("actuators", "rotor"): (PLACEMENT, ("Rotor", ("rotor-settings",))),
+    ("actuators", "lift-drag-control-surface"): (PLACEMENT, ("Control surface", ("lift-drag-control-surface-settings",))),
+    ("actuators", "tilt"): (PLACEMENT, ("Tilt", ("tilt-settings",))),
+    ("actuators", "wheel"): (PLACEMENT, ("Wheel", ("wheel-settings",))),
+    ("actuators", "unreal-vehicle"): (PLACEMENT, ("Unreal vehicle", ("unreal-vehicle-settings",))),
+    ("links", ""): (("Physics", ("inertial", "collision")), ("Appearance", ("visual",)),
+                    ("Spin", ("revolutions-per-sec", "initial-angle", "axis", "parent-link"))),
+    ("joints", ""): (("Placement", ("axis", "origin")),
+                     ("Motion", ("limit", "damping-constant", "spring-constant", "max-force", "parent-dominates"))),
+}
+
+
+def categories(bt: BlockType) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The Settings form's categories for a block type (none for a type shown as one list)."""
+    return CATEGORIES.get((bt.section, bt.type), ())
 
 
 def name_key(section: str) -> str:

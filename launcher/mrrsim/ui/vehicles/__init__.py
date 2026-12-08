@@ -1,1 +1,1 @@
-"""The Vehicles tab: designing the vehicle that flies."""
+"""The Vehicle window: designing the vehicle that flies."""

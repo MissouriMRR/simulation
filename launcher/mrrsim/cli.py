@@ -164,7 +164,7 @@ def _override_resolution(cfg: config.Config, value: str) -> None:
 
 
 def _load_design(cfg: config.Config, name: str) -> tuple[str, dict]:
-    """A vehicle design made in the Vehicles tab, ready to be the template of
+    """A vehicle design made in the Vehicle window, ready to be the template of
     the scene: (slug, robot config). Refuses a design that would not work (the
     problems are listed)."""
     library = vehicle_design.Library(paths.vehicles_dir(), cfg.scene.config_dir)
@@ -178,7 +178,7 @@ def _load_design(cfg: config.Config, name: str) -> tuple[str, dict]:
     if errors:
         raise config.ConfigError(
             f"the vehicle design {name!r} has problems; fix them in the "
-            "Vehicles tab:\n  - " + "\n  - ".join(errors)
+            "Vehicle window:\n  - " + "\n  - ".join(errors)
         )
     why = design.runnable_problem()
     if why:
@@ -603,7 +603,7 @@ def cmd_designs(cfg: config.Config, args: argparse.Namespace) -> int:
         ]
         print(f"  {name:30} {'; '.join(notes)}")
     if not names:
-        print("  none yet: open the Vehicles tab of the window and duplicate a vehicle")
+        print("  none yet: open View > Vehicle in the window and duplicate a vehicle")
     provided = ", ".join(p.stem for p in library.provided()) or "none"
     print(f"provided (read-only): {provided}")
     print("\nfly one with:  mrrsim run <script> --design <name>")
@@ -879,7 +879,7 @@ def _add_up_options(up: argparse.ArgumentParser, *, is_up: bool) -> None:
     up.add_argument(
         "--design",
         metavar="NAME",
-        help="fly a vehicle design made in the Vehicles tab (a name from your "
+        help="fly a vehicle design made in the Vehicle window (a name from your "
         "Documents folder, MRRSimulator, vehicles) instead of the "
         "provided vehicle; every vehicle of the run is a copy of it. Not "
         "together with --scene",
@@ -1028,7 +1028,7 @@ def build_parser() -> argparse.ArgumentParser:
         "gui", help="open the window for picking and running scripts"
     ).set_defaults(func=cmd_gui)
     sub.add_parser(
-        "designs", help="list your vehicle designs (made in the Vehicles tab)"
+        "designs", help="list your vehicle designs (made in the Vehicle window)"
     ).set_defaults(func=cmd_designs)
     pipc = sub.add_parser(
         "pip",

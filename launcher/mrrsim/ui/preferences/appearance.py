@@ -49,6 +49,15 @@ SECTIONS = [
         ("SIM_BACKGROUND", "Behind the simulator shown inside the window"),
         ("SIM_NOTE", "The note shown there before the simulator appears"),
     ]),
+    ("Vehicle parts", [
+        ("PART_FRAME", "Links and the joints between them"),
+        ("PART_ROTOR", "Rotors"),
+        ("PART_CAMERA", "Cameras"),
+        ("PART_RANGING", "LiDAR, radar and distance sensors"),
+        ("PART_NAVIGATION", "IMU, GPS, barometer, magnetometer, airspeed"),
+        ("PART_POWER", "The battery"),
+        ("PART_MOVING", "Wheels, control surfaces, tilts, gimbals"),
+    ]),
 ]
 NAMES = [name for _group, rows in SECTIONS for name, _label in rows]
 DEFAULTS = {name: getattr(colors, name) for name in NAMES}  # colors.py's own (Light): only `apply` ever changes those

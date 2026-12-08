@@ -1,9 +1,10 @@
-"""The Vehicles panel and its link to Run settings. These create real (hidden) Tk windows, so they only run when
+"""The Vehicle window (the vehicle designer) and its link to Run settings. These create real (hidden) Tk windows, so they only run when
 MRRSIM_GUI_TESTS=1 and are meant to be started on a hidden desktop (see window_fixture.py)."""
 import json
 import os
 import tempfile
 import tkinter as tk
+from tkinter import ttk
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,7 +15,7 @@ from mrrsim.scene import camerastream, scenecheck
 from mrrsim.ui import app as window
 from mrrsim.ui.common import colors
 from mrrsim.ui.run.commands import PROVIDED_CHOICE
-from mrrsim.ui.vehicles import vehicle_tab
+from mrrsim.ui.vehicles import model3d, vehicle_tab
 
 GUI = os.environ.get("MRRSIM_GUI_TESTS") == "1"
 
@@ -22,6 +23,12 @@ GUI = os.environ.get("MRRSIM_GUI_TESTS") == "1"
 def settle(root, times=5):
     for _ in range(times):
         root.update()
+
+
+def descendants(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from descendants(child)
 
 
 @unittest.skipUnless(GUI, "set MRRSIM_GUI_TESTS=1 (and run on a hidden desktop) to test the real window")
@@ -51,6 +58,7 @@ class Tab(unittest.TestCase):
         self.app = window.App(self.root, self.cfg)
         self.tab = self.app.vehicles_tab
         self.root.deiconify()
+        self.app.vehicle_window.show()
         settle(self.root)
 
     # helpers ---------------------------------------------------------------------------------------
@@ -73,16 +81,43 @@ class Tab(unittest.TestCase):
         return mock.patch.multiple(vehicle_tab.messagebox, showwarning=mock.DEFAULT, showerror=mock.DEFAULT, showinfo=mock.DEFAULT)
 
     # the window ------------------------------------------------------------------------------------
-    def test_vehicles_is_a_center_tab_between_the_simulator_and_run_settings(self):
-        self.assertEqual(self.app.dock.layout.areas["center"].panels, ["simulator", "vehicles", "run_settings"])
-        self.assertFalse(self.app.dock.is_showing("vehicles"))  # Run settings shows first
+    def test_the_designer_is_in_its_own_window_not_in_the_main_windows_dock(self):
+        self.assertIs(self.tab.winfo_toplevel(), self.app.vehicle_window)
+        self.assertNotIn("vehicles", self.app.dock.panels)
+
+    def test_the_panels_are_laid_out_like_the_main_windows(self):
+        view, tree, form, bottom = self.tab.view, self.tab.vehicle_tree, self.tab.form_canvas, self.tab.bottom
+        self.assertLess(tree.winfo_rootx(), view.winfo_rootx())                       # Vehicle left of the 3D view
+        self.assertGreater(form.winfo_rootx(), view.winfo_rootx() + view.winfo_width() - 1)  # Settings right of it
+        self.assertGreater(bottom.winfo_rooty(), view.winfo_rooty())                    # Parts and Problems below
+        self.assertEqual(list(bottom.tabs), ["Parts", "Problems"])
+        self.assertEqual(list(self.tab.vehicle_panel.tabs), ["Vehicle"])
+        self.assertEqual(list(self.tab.settings_panel.tabs), ["Settings"])
+        bar = self.tab.design_combo.master                                               # floats over the 3D view's top
+        self.assertEqual(bar.winfo_manager(), "place")
+        self.assertLess(abs(bar.winfo_rooty() - view.winfo_rooty()), self.app.px(20))
+        for button in (self.tab.new_button, self.tab.duplicate_button, self.tab.rename_button, self.tab.delete_button):
+            self.assertIs(button.master.master, bar)
+        for gone in ("preview", "json_editor", "apply_json", "apply_button", "use_button", "copy_json_button",
+                     "open_folder_button", "use_for_runs", "copy_settings", "show_in_folder", "parts_hint",
+                     "fix_button", "fix_hint", "fix_spellings"):
+            self.assertFalse(hasattr(self.tab, gone), gone)
+
+    def test_the_panel_tabs_are_drawn_like_the_main_windows(self):
+        parts, problems = self.tab.bottom.tabs["Parts"], self.tab.bottom.tabs["Problems"]
+        self.assertEqual(str(parts.mark.cget("background")), colors.TAB_MARK)          # the active one
+        self.assertEqual(str(problems.title.cget("background")), colors.TAB_STRIP)
+        problems.title.event_generate("<ButtonPress-1>")
+        settle(self.root)
+        self.assertEqual(self.tab.bottom.active, "Problems")
+        self.assertTrue(self.tab.problems.winfo_ismapped())
+        self.assertFalse(self.tab.parts_grid.winfo_ismapped())
 
     def test_it_starts_on_the_provided_vehicle_read_only(self):
         d = self.tab.design
         self.assertTrue(d.provided)
         self.assertIn("provided vehicle", self.tab.banner.cget("text"))
         self.assertIn("disabled", self.tab.save_button.state())
-        self.assertIn("disabled", self.tab.add_button.state())
         self.assertIn("disabled", self.tab.rename_button.state())
         self.assertNotIn("disabled", self.tab.duplicate_button.state())
         self.tab.select_block(d.find("sensors", "DownCamera"))
@@ -107,8 +142,7 @@ class Tab(unittest.TestCase):
         self.assertFalse(d.provided)
         self.assertEqual(d.name, "My quad")
         self.assertTrue((self.vehicles / "My quad.jsonc").is_file())
-        self.assertEqual(self.tab.design_combo.get(), "My quad")
-        self.assertNotIn("disabled", self.tab.add_button.state())
+        self.assertEqual(self.tab.design_combo.get(), "My quad")                     # just its name
         self.assertEqual(self.tab.banner.cget("text"), "")
 
     def test_a_bad_name_is_refused_and_asked_again(self):
@@ -142,7 +176,7 @@ class Tab(unittest.TestCase):
         parent_item = self.tab.vehicle_tree.parent(self.item_of(ref))
         self.assertEqual(self.tab._block_items[parent_item], d.find("links", "Prop_FL"))
         self.assertTrue(d.dirty)
-        self.assertIn("*", self.tab.vehicle_frame.cget("text"))
+        self.assertIn("*", self.tab.vehicle_panel.tabs["Vehicle"].title.cget("text"))
 
     def test_dropping_a_part_on_a_link_attaches_it_there(self):
         d = self.duplicate()
@@ -158,13 +192,199 @@ class Tab(unittest.TestCase):
         ref = self.tab.drop_part(vs.AIRSPEED, target)
         self.assertEqual(d.get(ref)["parent-link"], "Frame")
 
-    def test_double_clicking_the_palette_adds_the_part(self):
+    def test_there_is_a_tile_for_every_part_and_double_clicking_one_adds_it(self):
+        self.tab.bottom.show("Parts")
+        settle(self.root)
+        grid = self.tab.parts_grid
+        self.assertEqual(list(grid.tiles), [bt for _group, types in vs.palette() for bt in types])
+        tile = grid.tiles[vs.RADAR]
+        texts = [w.cget("text") for w in tile.winfo_children() if isinstance(w, tk.Label)]
+        self.assertEqual(texts, ["Radar"])                                             # the name below the icon
+        icon = next(w for w in tile.winfo_children() if isinstance(w, tk.Canvas))
+        self.assertTrue(icon.find_all())                                                 # and an icon
         self.duplicate()
-        part = next(i for i, bt in self.tab._part_items.items() if bt is vs.RADAR)
-        self.tab.parts_tree.selection_set(part)
         before = len(self.tab.design.blocks("sensors"))
-        self.tab.add_selected_part()
+        for time in (1000, 1100):                                                     # a double click
+            icon.event_generate("<ButtonPress-1>", time=time, x=5, y=5)
+            icon.event_generate("<ButtonRelease-1>", time=time + 20, x=5, y=5)
         self.assertEqual(len(self.tab.design.blocks("sensors")), before + 1)
+        self.assertEqual(self.tab.design.block_type(self.tab.current), vs.RADAR)
+
+    def test_the_wheel_scrolls_the_parts_grid_only_when_its_tiles_do_not_fit(self):
+        top = tk.Toplevel(self.root)
+        self.addCleanup(top.destroy)
+        grid = vehicle_tab.PartsGrid(top, self.tab.parts_grid.px, "TkDefaultFont", on_add=print, on_drag=print)
+        grid.pack(fill="both", expand=True)
+        tile = grid.tiles[vs.GPS]
+        icon = next(w for w in tile.winfo_children() if isinstance(w, tk.Canvas))
+        for size, scrolls in (("400x150", True), ("1600x1000", False)):
+            top.geometry(size)
+            settle(self.root)
+            grid.canvas.yview_moveto(0.0)
+            for widget in (grid.canvas, tile, icon):                            # over the gaps and over a tile
+                widget.event_generate("<MouseWheel>", delta=-120)
+            settle(self.root)
+            self.assertEqual(grid.canvas.yview()[0] > 0, scrolls, size)
+
+    def drag_tile(self, bt, widget, x, y):
+        """Press a part's tile, drag it and let go over the point (x, y) of `widget`."""
+        tile = self.tab.parts_grid.tiles[bt]
+        root_x, root_y = widget.winfo_rootx() + x, widget.winfo_rooty() + y
+        tile.event_generate("<ButtonPress-1>", rootx=tile.winfo_rootx() + 5, rooty=tile.winfo_rooty() + 5)
+        tile.event_generate("<B1-Motion>", rootx=root_x, rooty=root_y)
+        tile.event_generate("<ButtonRelease-1>", rootx=root_x, rooty=root_y)
+        settle(self.root)
+
+    def test_dragging_a_tile_onto_the_vehicle_tree_adds_the_part_to_that_link(self):
+        d = self.duplicate()
+        self.tab.bottom.show("Parts")
+        settle(self.root)
+        item = self.item_of(d.find("links", "Prop_RR"))
+        self.tab.vehicle_tree.see(item)
+        settle(self.root)
+        _x, y, _w, h = self.tab.vehicle_tree.bbox(item)
+        self.drag_tile(vs.GPS, self.tab.vehicle_tree, 30, y + h // 2)
+        ref = self.tab.current
+        self.assertEqual(self.tab.design.block_type(ref), vs.GPS)
+        self.assertEqual(d.get(ref)["parent-link"], "Prop_RR")
+
+    def test_dragging_a_tile_onto_the_3d_view_adds_the_part_where_it_is_dropped(self):
+        d = self.duplicate()
+        self.tab.bottom.show("Parts")
+        settle(self.root)
+        rotor = d.find("actuators", "Prop_RR_actuator")
+        x, y = self.screen_point(rotor)
+        self.drag_tile(vs.LIDAR, self.tab.view, x, y)                    # onto a rotor: on that rotor's link
+        self.assertEqual(self.tab.design.block_type(self.tab.current), vs.LIDAR)
+        self.assertEqual(d.get(self.tab.current)["parent-link"], d.get(rotor)["parent-link"])
+        count = len(d.blocks("sensors"))
+        self.drag_tile(vs.GPS, self.tab.view, 3, self.tab.view.winfo_height() - 3)   # onto empty space: the first link
+        self.assertEqual(len(d.blocks("sensors")), count + 1)
+        self.assertEqual(d.get(self.tab.current)["parent-link"], "Frame")
+
+    def test_a_press_and_release_on_a_tile_adds_nothing(self):
+        d = self.duplicate()
+        self.tab.bottom.show("Parts")
+        settle(self.root)
+        tile = self.tab.parts_grid.tiles[vs.GPS]
+        count = len(d.blocks("sensors"))
+        tile.event_generate("<ButtonPress-1>", rootx=tile.winfo_rootx() + 5, rooty=tile.winfo_rooty() + 5)
+        tile.event_generate("<ButtonRelease-1>", rootx=tile.winfo_rootx() + 5, rooty=tile.winfo_rooty() + 5)
+        self.assertEqual(len(d.blocks("sensors")), count)
+        self.assertIs(self.tab.parts_grid.selected, vs.GPS)                      # marked, though
+
+    # the 3D view -------------------------------------------------------------------------------------
+    def screen_point(self, ref):
+        """Where on the 3D view a block's first line is drawn (its middle)."""
+        view = self.tab.view
+        part = next(p for p in view.parts if p.key == (ref.section, ref.index))
+        a, b = part.segments[0]
+        width, height = view.winfo_width(), view.winfo_height()
+        pa, pb = view.camera.project(a, width, height), view.camera.project(b, width, height)
+        return round((pa[0] + pb[0]) / 2), round((pa[1] + pb[1]) / 2)
+
+    def selected_lines(self):
+        view = self.tab.view
+        return [i for i in view.find_withtag("part") if view.itemcget(i, "fill") == colors.SELECTION]
+
+    def test_the_model_has_every_part_and_follows_each_change(self):
+        d = self.duplicate()
+        keys = {p.key for p in self.tab.view.parts}
+        for ref in d.blocks("links") + d.blocks("joints") + d.blocks("sensors") + d.blocks("actuators"):
+            self.assertIn((ref.section, ref.index), keys)
+        lines = len(self.tab.view.find_withtag("part"))
+        added_camera = self.tab.add_part(vs.CAMERA)                                    # added
+        self.assertIn(("sensors", added_camera.index), {p.key for p in self.tab.view.parts})
+        self.assertGreater(len(self.tab.view.find_withtag("part")), lines)
+        before = next(p for p in self.tab.view.parts if p.key == ("sensors", added_camera.index)).segments
+        self.assertTrue(self.tab.commit_field(("origin", "xyz"), "0.5 0 -0.2"))       # moved
+        after = next(p for p in self.tab.view.parts if p.key == ("sensors", added_camera.index)).segments
+        self.assertAlmostEqual(after[0][0][0] - before[0][0][0], 0.5)
+        self.assertAlmostEqual(after[0][0][2] - before[0][0][2], -0.2)
+        with mock.patch.object(vehicle_tab.messagebox, "askyesno", return_value=True):
+            self.tab.remove_selected()                                                 # removed
+        self.assertNotIn(("sensors", added_camera.index), {p.key for p in self.tab.view.parts})
+        self.tab.undo()                                                                # and back
+        self.assertIn(("sensors", added_camera.index), {p.key for p in self.tab.view.parts})
+
+    def test_a_switched_off_part_is_drawn_muted(self):
+        d = self.duplicate()
+        imu = d.find("sensors", "IMU1")
+        self.tab.select_block(imu)
+        self.tab.commit_field(("enabled",), "false")
+        self.tab.select_block(vd.BlockRef("vehicle"))
+        colors_of_imu = {self.tab.view.itemcget(i, "fill") for i in self.tab.view.find_withtag("part")}
+        self.assertIn(colors.MUTED, colors_of_imu)
+
+    def test_it_starts_in_front_of_the_drone_looking_back_at_it_slightly_down(self):
+        camera = self.tab.view.camera
+        eye, target = camera.position, camera.target
+        self.assertGreater(eye[0], target[0])                    # in front (+x), facing the drone's front
+        self.assertAlmostEqual(eye[1], target[1])
+        self.assertLess(eye[2], target[2])                       # above it (NED: up is -z)
+        self.assertLess(target[2] - eye[2], eye[0] - target[0])  # only slightly down
+
+    def test_dragging_turns_the_model_and_the_wheel_zooms(self):
+        view = self.tab.view
+        yaw, elevation, distance = view.camera.yaw, view.camera.elevation, view.camera.distance
+        before = [view.coords(i) for i in view.find_withtag("part")]
+        view.event_generate("<ButtonPress-1>", x=100, y=100)
+        view.event_generate("<B1-Motion>", x=160, y=120)
+        view.event_generate("<ButtonRelease-1>", x=160, y=120)
+        self.assertNotEqual(view.camera.yaw, yaw)
+        self.assertGreater(view.camera.elevation, elevation)                            # dragged down
+        self.assertNotEqual([view.coords(i) for i in view.find_withtag("part")], before)   # redrawn
+        self.assertEqual(view._wheel(mock.Mock(delta=120)), "break")
+        self.assertLess(view.camera.distance, distance)                                # closer
+        view._wheel(mock.Mock(delta=-240))
+        self.assertGreater(view.camera.distance, distance)                             # farther
+        for _ in range(100):
+            view._wheel(mock.Mock(delta=120))
+        self.assertEqual(view.camera.distance, model3d.MIN_DISTANCE_M)                 # never inside the drone
+
+    def test_dragging_does_not_pick_and_editing_keeps_the_view(self):
+        d = self.duplicate()
+        view = self.tab.view
+        view.event_generate("<ButtonPress-1>", x=100, y=100)
+        view.event_generate("<B1-Motion>", x=200, y=100)
+        view.event_generate("<ButtonRelease-1>", x=200, y=100)
+        yaw = view.camera.yaw
+        self.tab.add_part(vs.GPS)                                                      # an edit: same view
+        self.assertEqual(view.camera.yaw, yaw)
+        self.tab.open_design(None, provided=self.tab.library.provided()[0])            # another design: framed anew
+        self.assertNotEqual(view.camera.yaw, yaw)
+        self.assertIsNot(self.tab.design, d)
+
+    def test_clicking_a_part_in_the_3d_view_selects_it_in_the_tree(self):
+        d = self.tab.design
+        rotor = d.find("actuators", "Prop_RL_actuator")
+        x, y = self.screen_point(rotor)
+        self.tab.view.event_generate("<ButtonPress-1>", x=x, y=y)
+        self.tab.view.event_generate("<ButtonRelease-1>", x=x, y=y)
+        self.assertEqual(self.tab.current, rotor)
+        self.assertEqual(self.tab.vehicle_tree.selection(), (self.item_of(rotor),))
+        self.assertTrue(self.selected_lines())                                         # and it is highlighted
+        self.assertTrue(self.tab.fields)                                               # its settings are shown
+
+    def test_selecting_a_part_in_the_tree_highlights_it_in_the_3d_view(self):
+        d = self.tab.design
+        cam = d.find("sensors", "DownCamera")
+        self.assertEqual(self.selected_lines(), [])                                    # the vehicle: nothing drawn
+        self.tab.vehicle_tree.selection_set(self.item_of(cam))
+        settle(self.root)
+        part = next(p for p in self.tab.view.parts if p.key == ("sensors", cam.index))
+        self.assertEqual(len(self.selected_lines()), len(part.segments))
+        self.tab.vehicle_tree.selection_set(self.item_of(d.find("links", "Frame")))
+        settle(self.root)
+        frame = next(p for p in self.tab.view.parts if p.key == ("links", 0))
+        self.assertEqual(len(self.selected_lines()), len(frame.segments))
+
+    def test_a_click_on_empty_space_selects_nothing_new(self):
+        before = self.tab.current
+        view = self.tab.view
+        view.event_generate("<ButtonPress-1>", x=2, y=view.winfo_height() - 2)
+        view.event_generate("<ButtonRelease-1>", x=2, y=view.winfo_height() - 2)
+        self.assertEqual(self.tab.current, before)
 
     def test_removing_a_part_asks_and_says_who_uses_it(self):
         d = self.duplicate()
@@ -229,22 +449,69 @@ class Tab(unittest.TestCase):
         self.tab.commit_field((key, "image-type"), "Segmentation")      # the DownCamera has no such capture
         self.assertTrue([i for i in d.issues() if i.level == "error" and "Send images to scripts" in i.message])
 
-    def test_copy_settings_puts_the_airsim_json_on_the_clipboard(self):
+    def test_another_part_shows_its_settings_from_the_top_and_an_edit_keeps_the_place(self):
         d = self.duplicate()
-        self.tab.copy_settings()
-        text = self.root.clipboard_get()
-        self.assertEqual(json.loads(text), json.loads(d.airsim_json()))
-        self.assertIn("Copied", self.tab.copy_json_button.cget("text"))
+        canvas = self.tab.form_canvas
+        self.tab.select_block(vd.BlockRef("controller"))                # a long form
+        settle(self.root)
+        canvas.yview_moveto(1.0)
+        settle(self.root)
+        scrolled = canvas.yview()[0]
+        self.assertGreater(scrolled, 0.0)
+        self.tab.select_block(d.find("sensors", "DownCamera"))           # another long one: from its top
+        settle(self.root)
+        self.assertEqual(canvas.yview()[0], 0.0)
+        self.tab.select_block(vd.BlockRef("controller"))                # and back: from its top too
+        settle(self.root)
+        self.assertEqual(canvas.yview()[0], 0.0)
+        canvas.yview_moveto(1.0)
+        settle(self.root)
+        self.tab._render_form()                                          # an edit redraws the same part
+        settle(self.root)
+        self.assertAlmostEqual(canvas.yview()[0], scrolled, places=2)
 
-    def test_show_in_folder_reveals_the_designs_file_or_the_provided_one(self):
+    def test_a_form_that_fits_has_no_scrollbar_and_the_wheel_does_not_move_it(self):
+        d = self.tab.design
+        canvas = self.tab.form_canvas
+        self.tab.select_block(d.find("sensors", "GPS"))                   # short
+        settle(self.root)
+        self.assertLessEqual(self.tab.form_inner.winfo_reqheight(), canvas.winfo_height())
+        self.assertFalse(self.tab.form_scroll.winfo_ismapped())
+        for delta in (120, 120, -120, 120):
+            self.tab._wheel(mock.Mock(delta=delta))
+            settle(self.root)
+            self.assertEqual(canvas.canvasy(0), 0.0)                       # its top stays at the panel's top
+        self.tab.select_block(vd.BlockRef("controller"))                 # long: it scrolls
+        settle(self.root)
+        self.assertTrue(self.tab.form_scroll.winfo_ismapped())
+        self.tab._wheel(mock.Mock(delta=-120))
+        settle(self.root)
+        self.assertGreater(canvas.canvasy(0), 0.0)
+
+    def test_scrolling_over_a_dropdown_of_the_form_scrolls_and_changes_nothing(self):
         d = self.duplicate()
-        with mock.patch.object(vehicle_tab, "show_file") as show:
-            self.tab.show_in_folder()
-        show.assert_called_once_with(d.path)
-        self.tab.open_design(provided=self.tab.library.provided()[0])
-        with mock.patch.object(vehicle_tab, "show_file") as show:
-            self.tab.show_in_folder()
-        self.assertEqual(show.call_args.args[0].name, "robot_ardu_quadrotor.jsonc")
+        self.tab.select_block(vd.BlockRef("controller"))
+        settle(self.root)
+        path = next(p for p, f in self.tab.fields.items()
+                    if "actuator-order" in p and f.widget.winfo_class() == "TCombobox")
+        before = json.dumps(d.doc)
+        with mock.patch.object(self.tab.form_canvas, "yview_scroll") as scroll:
+            for delta in (120, -120, 120):
+                self.tab.fields[path].widget.event_generate("<MouseWheel>", delta=delta)
+            settle(self.root)
+        self.assertEqual(json.dumps(d.doc), before)                       # the rotor it names stays
+        self.assertEqual(scroll.call_count, 3)                            # the form scrolled instead
+
+    def test_settings_are_listed_under_headings_without_boxes(self):
+        self.tab.select_block(self.tab.design.find("sensors", "DownCamera"))
+        settle(self.root)
+
+        def classes(widget):
+            yield widget.winfo_class()
+            for child in widget.winfo_children():
+                yield from classes(child)
+
+        self.assertNotIn("TLabelframe", set(classes(self.tab.form_inner)))
 
     def test_editing_a_field_changes_the_design(self):
         d = self.duplicate()
@@ -282,9 +549,69 @@ class Tab(unittest.TestCase):
         self.tab.commit_field(("capture-settings", 0, "target-gamma"), "2.2")
         self.assertEqual(d.get(cam)["capture-settings"][0]["target-gamma"], 2.2)
         field = self.tab.fields[("capture-settings", 0, "compress")]
-        self.tab.commit_field(("capture-settings", 0, "compress"), "(default: true)")
+        self.assertEqual(field.var.get(), "false")
+        self.tab.commit_field(("capture-settings", 0, "compress"), "true")         # the default
         self.assertNotIn("compress", d.get(cam)["capture-settings"][0])
         self.assertTrue(field)
+
+    def test_a_setting_left_out_shows_its_default_as_its_value(self):
+        d = self.duplicate()
+        cam = d.find("sensors", "DownCamera")
+        del d.get(cam)["capture-settings"][0]["target-gamma"]
+        self.tab.select_block(cam)
+        settle(self.root)
+        gamma = self.tab.fields[("capture-settings", 0, "target-gamma")]
+        self.assertEqual(gamma.var.get(), "2.5")
+        self.assertEqual(gamma.widget.cget("foreground"), "")                        # the usual text color
+        boxes = [f.widget for f in self.tab.fields.values()]
+        texts = [f.var.get() for f in self.tab.fields.values()]
+        texts += [w.cget("text") for b in boxes for w in b.winfo_children() if isinstance(w, tk.Label)]
+        texts += [c for b in boxes if isinstance(b, ttk.Combobox) for c in b.cget("values")]
+        self.assertFalse([x for x in texts if "default" in str(x)])
+        for text in ("2.5", "2.6", "", "2.5"):                                          # typed, changed, emptied
+            self.tab.commit_field(("capture-settings", 0, "target-gamma"), text)
+            stored = d.get(cam)["capture-settings"][0].get("target-gamma")
+            self.assertEqual(stored, 2.6 if text == "2.6" else None, text)
+            self.assertEqual(gamma.var.get(), text or "2.5")
+
+    def test_a_unit_is_in_parentheses_after_the_label_and_not_beside_the_box(self):
+        self.tab.select_block(self.tab.design.find("sensors", "DownCamera"))
+        settle(self.root)
+        for path, text in ((("capture-settings", 0, "width"), "Width* (px)"),
+                           (("capture-settings", 0, "fov-degrees"), "Field of view* (deg)"),
+                           (("capture-settings", 0, "target-gamma"), "Target gamma")):
+            field = self.tab.fields[path]
+            self.assertEqual(field.label.cget("text"), text)
+            row = field.widget.grid_info()["row"]
+            self.assertEqual(field.widget.master.grid_slaves(row=row, column=2), [])
+
+    def test_the_optional_hint_starts_where_typed_text_does(self):
+        self.tab.select_block(self.tab.design.find("sensors", "DownCamera"))
+        settle(self.root)
+        entry = self.tab.fields[("capture-settings", 0, "auto-exposure-speed")].widget
+        overlay = next(w for w in entry.winfo_children() if isinstance(w, tk.Label))
+        self.assertEqual(overlay.cget("text"), "optional")
+        self.assertEqual(int(overlay.place_info()["x"]), entry.bbox(0)[0])             # placed (the form may hide it)
+        self.assertEqual((int(str(overlay.cget("borderwidth"))), int(str(overlay.cget("padx")))), (0, 0))
+
+    def test_a_required_setting_has_its_asterisk_right_after_its_name(self):
+        self.tab.select_block(self.tab.design.find("sensors", "DownCamera"))
+        settle(self.root)
+        self.assertEqual(self.tab.fields[("id",)].label.cget("text"), "Name*")
+        headings = [w.cget("text") for w in descendants(self.tab.form_inner)
+                    if isinstance(w, ttk.Label) and str(w.cget("font")) == str(self.app.font_bold)]
+        self.assertIn("Captures*", headings)
+        self.assertIn("Placement & labels", [h.winfo_children()[1].cget("text") for h in self.tab.categories.values()])
+        self.assertFalse([h for h in headings if " *" in h])
+
+    def test_a_default_written_in_the_file_stays_until_changed(self):
+        d = self.duplicate()
+        cam = d.find("sensors", "DownCamera")
+        self.tab.select_block(cam)
+        self.tab.commit_field(("capture-settings", 0, "target-gamma"), "2.6")
+        d.get(cam)["capture-settings"][0]["target-gamma"] = 2.5
+        self.tab.commit_field(("capture-settings", 0, "target-gamma"), "2.5")         # left as it is
+        self.assertEqual(d.get(cam)["capture-settings"][0]["target-gamma"], 2.5)
 
     def test_renaming_a_part_in_its_name_field_updates_references(self):
         d = self.duplicate()
@@ -361,7 +688,7 @@ class Tab(unittest.TestCase):
         self.tab._commit_unknown("made-up", "[1, 2]")
         self.assertEqual(d.get(imu)["made-up"], [1, 2])
 
-    # problems and raw JSON ---------------------------------------------------------------------------
+    # problems --------------------------------------------------------------------------------------
     def test_problems_are_listed_and_marked_on_the_tree(self):
         d = self.duplicate()
         cam = d.find("sensors", "DownCamera")
@@ -370,7 +697,7 @@ class Tab(unittest.TestCase):
         texts = [self.tab.problems.item(i, "text") for i in self.tab.problems.get_children()]
         self.assertTrue(any(t.startswith("ERROR") and "capture-interval" in t for t in texts))
         self.assertIn("(!)", self.tab.vehicle_tree.item(self.item_of(cam), "text"))
-        self.assertIn("1 errors", self.tab.bottom.tab(0, "text").replace("errors,", "errors") if False else self.tab.bottom.tab(0, "text"))
+        self.assertEqual(self.tab.bottom.tabs["Problems"].title.cget("text"), "Problems")  # no count
 
     def test_double_clicking_a_problem_goes_to_the_part(self):
         d = self.duplicate()
@@ -382,34 +709,137 @@ class Tab(unittest.TestCase):
         self.tab._goto_problem()
         self.assertEqual(self.tab.current, cam)
 
-    def test_fix_spellings_button(self):
+    def show_camera(self):
         d = self.duplicate()
-        self.assertNotIn("disabled", self.tab.fix_button.state())
-        self.assertEqual(self.tab.fix_spellings(), 1)
-        self.assertIn("disabled", self.tab.fix_button.state())
-        self.assertEqual(d.doc["controller"]["ardupilot-settings"]["use-sensor-distance"], False)
+        cam = d.find("sensors", "DownCamera")
+        self.tab.select_block(cam)
+        settle(self.root)
+        return d, cam
 
-    def test_the_json_preview_follows_the_design_and_the_editor_applies_changes(self):
-        d = self.duplicate()
-        preview = self.tab.preview.get("1.0", "end")
-        self.assertEqual(json.loads(preview), d.doc)
-        edited = json.loads(preview)
-        edited["sensors"] = edited["sensors"][:2]
-        self.tab.json_editor.delete("1.0", "end")
-        self.tab.json_editor.insert("1.0", json.dumps(edited))
-        self.tab.apply_json()
-        self.assertEqual(len(d.blocks("sensors")), 2)
-        self.tab.undo()
-        self.assertGreater(len(d.blocks("sensors")), 2)
+    def heading(self, title):
+        """The arrow and the name of a category's heading."""
+        arrow, name = self.tab.categories[title].winfo_children()[:2]
+        return arrow.cget("text"), name.cget("text")
 
-    def test_bad_json_is_refused(self):
+    def category_of(self, path):
+        """The title of the category the field at `path` is drawn in (None above them)."""
+        widget = self.tab.fields[path].widget
+        for title, head in self.tab.categories.items():
+            row = int(head.grid_info()["row"])
+            body = self.tab.form_inner.grid_slaves(row=row + 1)
+            if body and str(widget).startswith(str(body[0]) + "."):
+                return title
+        return None
+
+    def test_a_camera_shows_what_it_is_on_top_then_its_categories(self):
+        self.show_camera()
+        self.assertEqual(list(self.tab.categories), ["Placement & labels", "Images", "Processing"])
+        self.assertEqual([self.heading(t) for t in self.tab.categories],
+                         [("\u25be", "Placement & labels"), ("\u25be", "Images"), ("\u25be", "Processing")])
+        for path, title in ((("id",), None), (("enabled",), None), (("parent-link",), None),
+                            (("origin", "xyz"), "Placement & labels"), (("gimbal", "lock-roll"), "Placement & labels"),
+                            (("mrrsim-camera-stream", "enabled"), "Images"), (("capture-interval",), "Images"),
+                            (("capture-settings", 0, "width"), "Images"),
+                            (("post-process-model-settings", "enabled"), "Processing")):
+            self.assertEqual(self.category_of(path), title, path)
+        rows = {p: self.tab.fields[p].widget for p in (("mrrsim-camera-stream", "enabled"), ("capture-interval",))}
+        stream, interval = (w.winfo_rooty() for w in rows.values())
+        self.assertLess(stream, interval)                                             # streaming first
+        sections = [w.cget("text") for w in descendants(self.tab.form_inner)
+                    if isinstance(w, ttk.Label) and str(w.cget("font")) == str(self.app.font_bold)]
+        self.assertEqual(sections[:2], ["Position/Rotation*", "Bounding-box annotations"])
+        self.assertNotIn("Neural-network post processing", sections)                # the category stands for it
+
+    def test_a_category_of_one_section_takes_its_place(self):
         d = self.duplicate()
-        self.tab.json_editor.delete("1.0", "end")
-        self.tab.json_editor.insert("1.0", "{oops")
-        with mock.patch.object(vehicle_tab.messagebox, "showerror") as error:
-            self.tab.apply_json()
-        error.assert_called_once()
-        self.assertGreater(len(d.blocks("links")), 1)
+        self.tab.select_block(d.find("actuators", "Prop_FL_actuator"))
+        settle(self.root)
+        self.assertEqual([self.heading(t)[1] for t in self.tab.categories], ["Placement", "Rotor*"])
+        self.assertEqual(self.category_of(("origin", "xyz")), "Placement")
+        sections = [w.cget("text") for w in descendants(self.tab.form_inner)
+                    if isinstance(w, ttk.Label) and str(w.cget("font")) == str(self.app.font_bold)]
+        self.assertNotIn("Position/Rotation", sections)
+
+    def test_a_heading_looks_clickable_and_is_underlined_in_the_border_color(self):
+        self.show_camera()
+        head = self.tab.categories["Images"]
+        self.assertEqual(str(head.cget("cursor")), "hand2")
+        line = next(w for w in head.winfo_children() if isinstance(w, tk.Frame))
+        self.assertEqual(line.cget("background"), vehicle_tab.colors.BORDER)
+        self.assertEqual(str(head.winfo_children()[1].cget("font")), str(self.app.font_category))
+
+    def test_clicking_a_heading_collapses_it_until_another_part_is_shown(self):
+        d, cam = self.show_camera()
+        self.tab.categories["Images"].winfo_children()[1].event_generate("<Button-1>")
+        settle(self.root)
+        self.assertEqual(self.heading("Images")[0], "\u25b8")
+        self.assertNotIn(("capture-interval",), self.tab.fields)
+        self.assertIn(("origin", "xyz"), self.tab.fields)                              # the others stay open
+        self.tab.commit_field(("gimbal", "lock-roll"), "true")                         # an edit redraws the form
+        self.tab._render_form()
+        settle(self.root)
+        self.assertEqual(self.heading("Images")[0], "\u25b8")
+        self.tab.select_block(d.find("sensors", "Chase"))
+        self.tab.select_block(cam)
+        settle(self.root)
+        self.assertEqual(self.heading("Images")[0], "\u25be")
+        self.assertIn(("capture-interval",), self.tab.fields)
+        self.tab.categories["Images"].event_generate("<Button-1>")
+        self.tab.categories["Images"].event_generate("<Button-1>")                     # and open again
+        settle(self.root)
+        self.assertIn(("capture-interval",), self.tab.fields)
+
+    def test_going_to_a_problem_opens_its_collapsed_category(self):
+        d, cam = self.show_camera()
+        d.get(cam)["capture-interval"] = "fast"
+        self.tab._refresh_all()
+        self.tab.categories["Images"].event_generate("<Button-1>")
+        settle(self.root)
+        item = next(i for i, issue in self.tab._issues.items() if issue.level == "error")
+        self.tab.problems.selection_set(item)
+        self.tab._goto_problem()
+        settle(self.root)
+        self.assertEqual(self.heading("Images")[0], "\u25be")
+        self.assertIs(self.root.focus_get(), self.tab.fields[("capture-interval",)].widget)
+
+    def test_a_part_with_little_to_group_has_no_categories(self):
+        d = self.duplicate()
+        self.tab.select_block(d.find("sensors", "IMU1"))
+        settle(self.root)
+        self.assertEqual(self.tab.categories, {})
+
+    def test_the_chooser_shows_names_and_not_which_design_runs_use(self):
+        self.duplicate("Racer")
+        self.use_for_runs("Racer")
+        self.tab.refresh_designs()
+        texts = list(self.tab.design_combo.cget("values"))
+        self.assertIn("Racer", texts)
+        self.assertFalse([t for t in texts if "used when running" in t])
+        provided = self.tab.library.provided()[0].stem
+        self.assertIn(f"{provided}   (provided, read-only)", texts)
+
+    def test_the_dividers_move_the_panes_on_release(self):
+        outer = next(w for w in self.tab.winfo_children() if isinstance(w, ttk.Panedwindow))
+        middle = next(w for w in outer.winfo_children() if isinstance(w, ttk.Panedwindow))
+        for split, horizontal in ((outer, True), (middle, False)):
+            start = split.sashpos(0)
+            at = {"x": start + 1, "y": 50} if horizontal else {"x": 50, "y": start + 1}
+            to = {"x": start - 59, "y": 50} if horizontal else {"x": 50, "y": start - 59}
+            split.event_generate("<ButtonPress-1>", **at)
+            split.event_generate("<B1-Motion>", **to)
+            settle(self.root)
+            self.assertEqual(split.sashpos(0), start)
+            split.event_generate("<ButtonRelease-1>", **to)
+            settle(self.root)
+            self.assertEqual(split.sashpos(0), start - 60)
+
+    def test_the_parts_grid_fills_its_panel(self):
+        self.tab.bottom.show("Parts")
+        settle(self.root)
+        page = self.tab.parts_grid.nametowidget(self.tab.parts_grid.winfo_parent())
+        self.assertEqual(page.grid_slaves(), [self.tab.parts_grid])                 # nothing below the tiles
+        pad = int(str(page.cget("padding")[0]))
+        self.assertEqual(self.tab.parts_grid.winfo_height(), page.winfo_height() - 2 * pad)
 
     # saving, switching, renaming, deleting -------------------------------------------------------------
     def test_saving_writes_the_file(self):
@@ -472,7 +902,7 @@ class Tab(unittest.TestCase):
 
     def test_renaming_a_design(self):
         self.duplicate("Old name")
-        self.tab.use_for_runs()
+        self.use_for_runs("Old name")
         with mock.patch.object(vehicle_tab.simpledialog, "askstring", return_value="New name"):
             self.tab.rename_design()
         self.assertEqual(self.tab.design.name, "New name")
@@ -493,7 +923,7 @@ class Tab(unittest.TestCase):
 
     def test_deleting_a_design(self):
         self.duplicate("Doomed")
-        self.tab.use_for_runs()
+        self.use_for_runs("Doomed")
         with mock.patch.object(vehicle_tab.messagebox, "askyesno", return_value=False):
             self.tab.delete_design()
         self.assertTrue((self.vehicles / "Doomed.jsonc").exists())
@@ -512,9 +942,15 @@ class Tab(unittest.TestCase):
         self.assertEqual(len(self.tab.library.provided()), 1)
 
     # the link to Run settings ---------------------------------------------------------------------------
-    def test_use_when_running_chooses_the_design_for_runs(self):
+    def use_for_runs(self, name):
+        """Choose the design runs fly, in Run settings."""
+        self.app.run_settings.refresh_design_choices()
+        self.app.run_settings.design_var.set(name)
+        self.app.run_settings._design_chosen()
+
+    def test_the_design_chosen_in_run_settings_is_the_one_runs_fly(self):
         self.duplicate("Racer")
-        self.tab.use_for_runs()
+        self.use_for_runs("Racer")
         self.assertEqual(self.tab.library.selected(), "Racer")
         self.assertEqual(self.app.run_settings.design_var.get(), "Racer")
         self.assertIn("Racer", self.app.run_settings.design_combo.cget("values"))
@@ -556,22 +992,6 @@ class Tab(unittest.TestCase):
         self.assertNotIn("Other controller", values)
         self.assertEqual(values[0], PROVIDED_CHOICE)
 
-    def test_a_design_that_cannot_fly_cannot_be_used_when_running(self):
-        d = self.duplicate("Quad")
-        d.set_controller_type("simple-flight-api")
-        with mock.patch.object(vehicle_tab.messagebox, "showwarning") as warn, \
-                mock.patch.object(vehicle_tab.messagebox, "askyesno", return_value=True):
-            self.tab.use_for_runs()
-        warn.assert_called_once()
-        self.assertIsNone(self.tab.library.selected())
-
-    def test_the_provided_vehicle_can_be_chosen_again(self):
-        self.duplicate("Racer")
-        self.tab.use_for_runs()
-        self.tab.open_design(None, provided=self.tab.library.provided()[0])
-        self.tab.use_for_runs()
-        self.assertIsNone(self.tab.library.selected())
-
     def test_closing_the_window_asks_about_unsaved_designs(self):
         self.duplicate()
         self.tab.add_part(vs.LIDAR)
@@ -594,13 +1014,26 @@ class Tab(unittest.TestCase):
         self.assertGreaterEqual(min_w, min(self.root.winfo_reqwidth(), room_w) - 1)
         self.assertGreaterEqual(min_h, min(self.root.winfo_reqheight(), room_h) - 1)
 
-    def test_switching_tabs_shows_the_vehicles_panel(self):
-        self.app.dock.activate("vehicles")
-        settle(self.root)
-        self.assertTrue(self.tab.winfo_ismapped())
-        self.app.dock.activate("run_settings")
+    def test_closing_the_window_hides_it_and_keeps_unsaved_changes(self):
+        d = self.duplicate()
+        self.tab.add_part(vs.GPS)
+        self.app.vehicle_window.withdraw()
         settle(self.root)
         self.assertFalse(self.tab.winfo_ismapped())
+        self.assertIs(self.tab.design, d)
+        self.assertTrue(d.dirty)
+        with mock.patch.object(vehicle_tab.messagebox, "askyesnocancel", return_value=None) as ask:
+            self.app.on_close()                                                   # the main window still asks
+        ask.assert_called_once()
+        self.assertTrue(self.app._alive)
+
+    def test_ctrl_z_undoes_in_the_vehicle_window(self):
+        d = self.duplicate()
+        self.tab.add_part(vs.GPS)
+        count = len(d.blocks("sensors"))
+        self.tab.vehicle_tree.focus_set()
+        self.tab.vehicle_tree.event_generate("<Control-z>")
+        self.assertEqual(len(d.blocks("sensors")), count - 1)
 
     # fixes of the walkthrough ------------------------------------------------------------------------
     def count_validations(self, action):
@@ -640,41 +1073,6 @@ class Tab(unittest.TestCase):
         self.assertFalse(self.tab.design.provided)
         self.assertEqual(self.tab.design.name, provided.stem)
 
-    def test_the_copy_buttons_timer_is_replaced_and_ends_with_the_window(self):
-        self.duplicate()
-        self.tab.copy_settings()
-        first = self.tab._copied_timer
-        self.tab.copy_settings()
-        second = self.tab._copied_timer
-        pending = set(self.root.tk.splitlist(self.root.tk.call("after", "info")))
-        self.assertNotIn(first, pending)
-        self.assertIn(second, pending)
-        self.root.destroy()
-        self.assertIsNone(self.tab._copied_timer)
-        self.assertNotIn(second, set(self.root.tk.splitlist(self.root.tk.call("after", "info"))))
-
-    def test_the_form_scrolls_for_a_wheel_step_smaller_than_a_notch(self):
-        with mock.patch.object(self.tab.form_canvas, "yview_scroll") as scroll:
-            for delta, steps in ((30, -1), (-30, 1), (240, -2), (-120, 1)):
-                self.tab._wheel(mock.Mock(delta=delta))
-                self.assertEqual(scroll.call_args.args, (steps, "units"), delta)
-            scroll.reset_mock()
-            self.tab._wheel(mock.Mock(delta=0))
-        scroll.assert_not_called()
-
-
-class RowTemplate(unittest.TestCase):
-    def test_a_new_table_row_starts_with_the_required_settings(self):
-        row = vehicle_tab.row_template(vs.CAMERA.setting("capture-settings"))
-        self.assertEqual(row["width"], 256)
-        self.assertEqual(row["image-type"], 0)
-        self.assertEqual(row["capture-enabled"], False)
-        self.assertNotIn("target-gamma", row)            # optional: left out
-
-    def test_masks_start_at_zero(self):
-        row = vehicle_tab.row_template(vs.RADAR.setting("masks"))
-        self.assertEqual(set(row), {c.key for c in vs.RADAR.setting("masks").children if c.required})
-        self.assertTrue(all(v == 0 for v in row.values()))
 
 
 if __name__ == "__main__":

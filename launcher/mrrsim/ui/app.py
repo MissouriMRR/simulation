@@ -2,7 +2,7 @@
 
 `App` is the shell: the menu, the toolbar, the dock of panels and the status bar. The panels are made here and put in
 the dock (ui/dock); each panel's behavior is in its folder: ui/run (Scripts, Run settings, the toolbar and what its
-buttons do), ui/vehicles, ui/simulator.
+buttons do), ui/simulator. The vehicle designer is a window of its own (ui/vehicles, View > Vehicle).
 
 The window does not start the simulator itself. It runs the command-line launcher (`mrrsim run <script> ...`) as a
 background process and shows what it prints.
@@ -35,18 +35,17 @@ from .run.scripts_panel import ScriptsPanel
 from .run.toolbar import Toolbar
 from .simulator import embed
 from .simulator.simulator_panel import SimulatorPanel
-from .vehicles.vehicle_tab import VehiclesTab
+from .vehicles.vehicle_window import VehicleWindow
 
 POLL_MS = 100       # how often the window takes what the launcher printed
 CLOSE_WAIT_S = 60   # closing during a run: how long the launcher gets to shut everything down before it is killed
 SAVE_MS = 500       # the layout is saved this long after the last change to it
-START_SIZE = (1780, 1000)  # the first start's window (before scaling): room for Vehicles between Scripts and Values
+START_SIZE = (1780, 1000)  # the first start's window (before scaling); the Vehicle window opens at 85% of it
 DOCS_URL = "https://missourimrr.github.io/simulation/"  # Help > Documentation
 # the panels, in the order their tabs start in each area
 PANELS = [
     model.PanelSpec("scripts", "Scripts", "left"),
     model.PanelSpec("simulator", "Simulator", "center"),
-    model.PanelSpec("vehicles", "Vehicles", "center"),
     model.PanelSpec("run_settings", "Run settings", "center"),
     model.PanelSpec("console", "Console", "bottom"),
     model.PanelSpec("values", "Values", "right"),
@@ -106,13 +105,14 @@ class App:
         self.font = base
         self.font_bold = tkfont.Font(family="Segoe UI", size=10, weight="bold")
         self.font_title = tkfont.Font(family="Segoe UI", size=14, weight="bold")
+        self.font_category = tkfont.Font(family="Segoe UI", size=11, weight="bold")
         style = ttk.Style(self.root)
         self.painted = not appearance.native()  # the theme's Window colors are not Light's: draw the widgets in them
         if self.painted:
             style.theme_use(theme.THEME)  # first: the sizes below are set for the style in use
         # a row is the text plus generous air above and below, so neighboring rows never touch
         style.configure("Treeview", rowheight=self.font.metrics("linespace") + self.px(18), font=self.font)
-        style.configure("Dense.Treeview", rowheight=self.font.metrics("linespace") + self.px(9), font=self.font)  # the Vehicles tab
+        style.configure("Dense.Treeview", rowheight=self.font.metrics("linespace") + self.px(9), font=self.font)  # the Vehicle window
         style.configure("TButton", padding=(self.px(14), self.px(8)))
         style.configure("Tool.TButton", padding=(self.px(12), self.px(5)))  # the toolbar
         style.configure("Accent.TButton", padding=(self.px(18), self.px(5)), font=self.font_bold)
@@ -185,11 +185,13 @@ class App:
         self.values.pack(fill="x")
         self.run_settings = RunSettings(root, self)
         self.scripts = ScriptsPanel(root, self)
-        self.vehicles_tab = VehiclesTab(root, self, self.library, on_selection_changed=self.run_settings.refresh_design_choices)
         self.simulator = SimulatorPanel(root, self)
-        for panel, widget in (("scripts", self.scripts), ("simulator", self.simulator), ("vehicles", self.vehicles_tab),
-                              ("run_settings", self.run_settings), ("console", self.console), ("values", values_panel)):
+        for panel, widget in (("scripts", self.scripts), ("simulator", self.simulator), ("run_settings", self.run_settings),
+                              ("console", self.console), ("values", values_panel)):
             self.dock.attach(panel, widget)
+        self.vehicle_window = VehicleWindow(self, self.library, tuple(self.px(n) for n in START_SIZE),
+                                            on_selection_changed=self.run_settings.refresh_design_choices)
+        self.vehicles_tab = self.vehicle_window.designer
         self._menus()
         self.dock.apply()
         self.run_settings.refresh_design_choices()
@@ -208,6 +210,8 @@ class App:
         file_menu, edit, view, help_menu = submenus  # File: empty for now
         edit.add_command(label="Preferences...", command=self.open_preferences)
         help_menu.add_command(label="Documentation", command=lambda: webbrowser.open(DOCS_URL))  # in the default browser
+        view.add_command(label="Vehicle", command=self.vehicle_window.show)
+        view.add_separator()
         for label, submenu in (("File", file_menu), ("Edit", edit), ("View", view), ("Help", help_menu)):
             menu.add_cascade(label=label, menu=submenu)
         self.dock.fill_view_menu(view)

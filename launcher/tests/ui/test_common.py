@@ -115,23 +115,12 @@ class FileManager(unittest.TestCase):
             self.assertTrue(folder.is_dir())
             start.assert_called_once_with(folder)
 
-    def test_a_file_is_shown_selected_in_explorer(self):
-        path = Path("C:/designs/Quad.jsonc")
-        with mock.patch.object(files.os, "name", "nt"), mock.patch.object(files.subprocess, "Popen") as popen:
-            files.show_file(path)
-        popen.assert_called_once_with(["explorer", f"/select,{path}"])
-
     def test_a_failure_is_said_in_an_error_box(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(files.os, "name", "nt"), \
                 mock.patch.object(files.os, "startfile", side_effect=OSError("no file manager"), create=True), \
                 mock.patch.object(files.messagebox, "showerror") as error:
             files.open_folder(Path(tmp))
         self.assertIn("no file manager", error.call_args.args[1])
-        with mock.patch.object(files.os, "name", "nt"), \
-                mock.patch.object(files.subprocess, "Popen", side_effect=OSError("no explorer")), \
-                mock.patch.object(files.messagebox, "showerror") as error:
-            files.show_file(Path("C:/x.jsonc"))
-        self.assertIn("no explorer", error.call_args.args[1])
 
 
 class ValueLines(unittest.TestCase):

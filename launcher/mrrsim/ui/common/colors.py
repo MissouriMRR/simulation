@@ -35,6 +35,16 @@ DROP_INDICATOR = "#3584e4"  # where a dragged tab will land (shown see-through)
 SIM_BACKGROUND = "#202020"  # behind the simulator shown inside the window
 SIM_NOTE = "#b0b0b0"        # the note shown there before the simulator appears
 
+# ------------------------------------------------------------------------------- Vehicle window: kinds of parts
+# The 3D model and the Parts tiles draw each kind of part in its own color
+PART_FRAME = "#3d3846"      # links and the joints between them (dark gray)
+PART_ROTOR = "#c64600"      # rotors (orange)
+PART_CAMERA = "#c4207a"     # cameras (magenta)
+PART_RANGING = "#7d3fbf"    # LiDAR, radar and distance sensors (purple)
+PART_NAVIGATION = "#26803d" # IMU, GPS, barometer, magnetometer and airspeed (green)
+PART_POWER = "#a87200"      # the battery (amber)
+PART_MOVING = "#0b7a75"     # wheels, control surfaces, tilts, gimbals and Unreal vehicle inputs (teal)
+
 # ---------------------------------------------------------------------------------------------- Dark theme
 # The same names in the Dark theme of Edit > Preferences
 DARK_THEME = {
@@ -45,4 +55,6 @@ DARK_THEME = {
     "DRAG_GHOST": "#4d4420", "STATUS_BAR": "#232323",
     "TAB_STRIP": "#252525", "TAB_MARK": "#3584e4", "DROP_INDICATOR": "#3584e4",
     "SIM_BACKGROUND": "#141414", "SIM_NOTE": "#9a9a9a",
+    "PART_FRAME": "#c0bfbc", "PART_ROTOR": "#ff8c3a", "PART_CAMERA": "#ff7ec0", "PART_RANGING": "#c09cf5",
+    "PART_NAVIGATION": "#6ce39a", "PART_POWER": "#f6d32d", "PART_MOVING": "#5bd8c8",
 }

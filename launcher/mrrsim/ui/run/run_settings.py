@@ -51,7 +51,7 @@ class RunSettings(ttk.Frame):
             anchor="w", fill="x", pady=(px(4), 0), ipady=px(3))
         design_box = ttk.Frame(options)
         design_box.grid(row=0, column=2, sticky="ew", padx=(px(18), 0))
-        ttk.Label(design_box, text="Vehicle (see the Vehicles tab)").pack(anchor="w")
+        ttk.Label(design_box, text="Vehicle (View > Vehicle to design one)").pack(anchor="w")
         self.design_var = tk.StringVar(value=PROVIDED_CHOICE)
         self.design_combo = ttk.Combobox(design_box, textvariable=self.design_var, values=[PROVIDED_CHOICE], state="readonly")
         self.design_combo.pack(anchor="w", fill="x", pady=(px(4), 0), ipady=px(3))

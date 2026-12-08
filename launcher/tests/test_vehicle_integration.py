@@ -20,7 +20,6 @@ def design_doc() -> dict:
     """The provided vehicle with a LiDAR added and the streamed camera left at 1280x720."""
     d = vd.Design(scenecheck.load_jsonc(SIM / "robot_ardu_quadrotor.jsonc"))
     d.add_block(vs.LIDAR)
-    d.fix_legacy()
     return d.doc
 
 
@@ -64,8 +63,8 @@ class Generator(Base):
         scenegen.generate(self.dir, "scene_ardupilot_quadrotor.jsonc", 2, design=("q", design_doc()))
         text = (self.dir / "robot_design_q_2.jsonc").read_text(encoding="utf-8")
         self.assertIn(scenegen.MARKER, text)
-        self.assertIn("Vehicles tab", text)
-        self.assertIn("Vehicles tab", (self.dir / "scene_ardupilot_2quadrotors_design_q.jsonc").read_text(encoding="utf-8"))
+        self.assertIn("Vehicle window", text)
+        self.assertIn("Vehicle window", (self.dir / "scene_ardupilot_2quadrotors_design_q.jsonc").read_text(encoding="utf-8"))
 
     def test_running_again_overwrites_its_own_files_but_not_others(self):
         scenegen.generate(self.dir, "scene_ardupilot_quadrotor.jsonc", 2, design=("q", design_doc()))

@@ -26,7 +26,7 @@ Or install it into a venv: `pip install -e launcher` gives you an `mrrsim` comma
 | `mrrsim run flight\mission.py --project C:\code\proj` | run a file of an existing project folder: the whole folder is mounted at `/work` and importable, whatever depth the file is at (the window's **Add project folder...**) |
 | `mrrsim run fly.py --project C:\code\proj --vehicles 4 --per-vehicle` | for a program that flies ONE vehicle and takes its number as `-i N`: start one copy per vehicle (`containers/script/mrrsim_fleet.py`), output shown as `[drone N] ...` |
 | `mrrsim pip install tqdm` | install Python packages the script images lack into `Documents\MRRSimulator\packages` (needs the internet once; also `pip remove NAME`, `pip list`, `pip reset`) |
-| `mrrsim designs` | list your vehicle designs (made in the Vehicles tab of the window) and the provided vehicle |
+| `mrrsim designs` | list your vehicle designs (made in the Vehicle window: View > Vehicle) and the provided vehicle |
 | `mrrsim run script.py --design NAME` | fly a vehicle design instead of the provided vehicle: every vehicle of the run is a copy of it (see VEHICLE_SETTINGS.md) |
 | `mrrsim run script.py --home 34.6251269,-86.8091462` | start somewhere else: the simulator's home point and ArduPilot's for this run (instead of `[sitl] home`; LAT,LON keeps its altitude and heading) |
 | `mrrsim up` | start Unreal, load the scene, start SITL, run the script, shut down |
@@ -108,9 +108,9 @@ Everything is in the `mrrsim` package (`launcher/mrrsim/`), grouped by what it i
 | `ui/dock/` | the dockable panels: the layout as data (`model.py`), its file (`store.py`), the areas, tabs and dragging (`dock.py`) |
 | `ui/preferences/` | Edit > Preferences: the window's colors and their file, `Documents\MRRSimulator\colors.json`, and the themes (Light, Dark, and those made with "Create theme...", kept in `themes.json`) (`appearance.py`; without the files, the colors of `ui/common/colors.py`, which are Light), and the window that changes them (`preferences_window.py`) |
 | `ui/run/` | the Scripts panel (`scripts_panel.py`), Run settings (`run_settings.py`), the toolbar (`toolbar.py`), what its buttons do (`run_controller.py`), and the commands they send and the answers they read (`commands.py`) |
-| `ui/vehicles/vehicle_tab.py` | the Vehicles panel (a form made from the catalog) |
+| `ui/vehicles/` | the Vehicle window (`vehicle_window.py`, View > Vehicle) and the designer in it (`vehicle_tab.py`: the parts tree, the settings form made from the catalog, the problems), its wireframe 3D model (`model3d.py`, drawn by `view3d.py`) and the tiles of the Parts panel (`parts_grid.py`) |
 | `ui/simulator/` | the simulator with the camera keys (`view.py`), shown in the Simulator panel (`simulator_panel.py`) and in the command line's window (`sim_window.py`); Unreal's window embedding (`embed.py`) and flying the free camera (`freecam.py`) |
-| `ui/common/` | what the panels share: `launcher_process.py` (the process the window runs), `output.py` (the Console), `values.py` (value boxes), `files.py`, `colors.py` (every color), `theme.py` (draws the widgets in a theme's colors when they aren't Light's), `menubar.py` (the menu bar and menus drawn in those colors) |
+| `ui/common/` | what the panels share: `launcher_process.py` (the process the window runs), `output.py` (the Console), `values.py` (value boxes), `files.py`, `colors.py` (every color), `theme.py` (draws the widgets in a theme's colors when they aren't Light's), `menubar.py` (the menu bar and menus drawn in those colors), `panels.py` (the tab strip of a panel, shared by the dock and the Vehicle window) |
 
 The window runs `mrrsim run ...` as a background process and shows its output; it never starts the simulator itself.
 
