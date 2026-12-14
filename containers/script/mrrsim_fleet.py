@@ -82,10 +82,10 @@ def relay_pictures(port: int, count: int, stop: threading.Event) -> None:
             if len(packet) < mrrsim_camera.HEADER.size:
                 continue
             fields = mrrsim_camera.HEADER.unpack_from(packet)
-            if fields[0] != mrrsim_camera.MAGIC or fields[3] >= count:
+            if fields[0] != mrrsim_camera.MAGIC or fields[2] >= count:
                 continue
             try:
-                sock.sendto(packet, (RELAY_HOST, relay_port(port, fields[3])))
+                sock.sendto(packet, (RELAY_HOST, relay_port(port, fields[2])))
             except OSError:
                 pass
 

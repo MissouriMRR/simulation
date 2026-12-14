@@ -15,6 +15,9 @@ packets back into pictures:
             image = frame.image()                   # a NumPy array (BGR, like OpenCV), needs the full image
             print(frame.vehicle, frame.camera, frame.width, frame.height)
 
+`frame.sim_time_ns` is when the picture was taken and `frame.orientation` how the camera was turned then, so a
+script can pair each picture with the exact attitude it was taken at, however late it arrives.
+
 `frame.data` holds the JPEG (or PNG) bytes as sent, so a script that does not need the pixels can save or
 forward them without decoding: `frame.save("picture.jpg")`.
 
@@ -25,10 +28,13 @@ number counted from 0 (the same number as SIM_CONNECT_<n>) and `frame.camera` th
 
 Run `python -m mrrsim_camera --port 5600` to see what a camera sends without writing a script.
 
-The packet format (version 1, big-endian), should you want to receive the pictures in another language:
-    4s magic "MRCF" | B version=1 | B format (1 JPEG, 2 PNG) | H vehicle | I picture number | H packet index |
-    H packet count | I picture size in bytes | H width | H height | q simulator time (ns) | B camera-name length
+The packet format (big-endian), should you want to receive the pictures in another language:
+    4s magic "MRCF" | B format (1 JPEG, 2 PNG) | H vehicle | I picture number | H packet index |
+    H packet count | I picture size in bytes | H width | H height | q simulator time (ns) | B camera-name length |
+    4f the camera's orientation (w, x, y, z)
     then the camera name (UTF-8) and this packet's share of the picture. The picture is the shares in order.
+The orientation is the quaternion turning the camera's axes (forward along its view, right, down) into the world's
+(north, east, down).
 """
 from __future__ import annotations
 
@@ -42,11 +48,10 @@ import time
 from dataclasses import dataclass, field
 
 MAGIC = b"MRCF"
-VERSION = 1
 FORMAT_JPEG, FORMAT_PNG = 1, 2
 FORMAT_NAMES = {FORMAT_JPEG: "jpeg", FORMAT_PNG: "png"}
 FORMAT_CODES = {name: code for code, name in FORMAT_NAMES.items()}
-HEADER = struct.Struct(">4sBBHIHHIHHqB")
+HEADER = struct.Struct(">4sBHIHHIHHqB4f")
 # One packet is at most this many bytes, header included. It is small on purpose: WSL's mirrored networking silently
 # drops UDP packets over about 1472 bytes between programs on this computer (measured: 1400 arrives, 1500 never does).
 MAX_DATAGRAM = 1400
@@ -64,6 +69,9 @@ class Frame:
     height: int
     format: str            # "jpeg" or "png"
     data: bytes            # the encoded picture
+    # the camera's orientation (w, x, y, z) when the picture was taken, its axes (forward, right, down) turned into
+    # the world's (north, east, down)
+    orientation: tuple[float, float, float, float]
     received_at: float = field(default_factory=time.time)
 
     def image(self):
@@ -88,16 +96,18 @@ class Frame:
 
 
 def packets_for(data: bytes, *, vehicle: int, camera: str, number: int, sim_time_ns: int, width: int, height: int,
-                format: str = "jpeg", max_datagram: int = MAX_DATAGRAM) -> list[bytes]:
-    """Split one encoded picture into the UDP packets that carry it."""
+                orientation: tuple[float, float, float, float], format: str = "jpeg",
+                max_datagram: int = MAX_DATAGRAM) -> list[bytes]:
+    """Split one encoded picture, taken with the camera turned to `orientation` (w, x, y, z), into the UDP packets
+    that carry it."""
     name = camera.encode("utf-8")[:255]
     room = max(1, max_datagram - HEADER.size - len(name))
     pieces = [data[i:i + room] for i in range(0, len(data), room)] or [b""]
     if len(pieces) > 0xFFFF:
         raise ValueError(f"a picture of {len(data)} bytes does not fit in {0xFFFF} packets")
     return [
-        HEADER.pack(MAGIC, VERSION, FORMAT_CODES[format], vehicle, number & 0xFFFFFFFF, index, len(pieces), len(data),
-                    min(width, 0xFFFF), min(height, 0xFFFF), sim_time_ns, len(name)) + name + piece
+        HEADER.pack(MAGIC, FORMAT_CODES[format], vehicle, number & 0xFFFFFFFF, index, len(pieces), len(data),
+                    min(width, 0xFFFF), min(height, 0xFFFF), sim_time_ns, len(name), *orientation) + name + piece
         for index, piece in enumerate(pieces)
     ]
 
@@ -200,9 +210,9 @@ class CameraReceiver:
         camera."""
         if len(packet) < HEADER.size:
             return
-        (magic, version, fmt, vehicle, number, index, count, size, width, height, sim_time,
-         name_length) = HEADER.unpack_from(packet)
-        if magic != MAGIC or version != VERSION or fmt not in FORMAT_NAMES or not count or index >= count:
+        (magic, fmt, vehicle, number, index, count, size, width, height, sim_time, name_length,
+         *orientation) = HEADER.unpack_from(packet)
+        if magic != MAGIC or fmt not in FORMAT_NAMES or not count or index >= count:
             return
         start = HEADER.size + name_length
         if len(packet) < start:
@@ -226,7 +236,7 @@ class CameraReceiver:
         if len(data) != building.size:
             self.dropped += 1
             return
-        frame = Frame(vehicle, camera, number, sim_time, width, height, FORMAT_NAMES[fmt], data)
+        frame = Frame(vehicle, camera, number, sim_time, width, height, FORMAT_NAMES[fmt], data, tuple(orientation))
         with self._cond:
             if key in self._unread:
                 self.dropped += 1                 # replaced before the script asked for it

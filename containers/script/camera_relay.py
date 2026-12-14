@@ -112,8 +112,11 @@ class Stream:
         if not ok:
             raise RuntimeError("the picture could not be encoded")
         sim_time = int(message.get("time_stamp", 0))
+        # the camera's pose (NED) when the picture was rendered, which the simulator puts in every image message
+        orientation = tuple(float(message[key]) for key in ("rot_w", "rot_x", "rot_y", "rot_z"))
         packets = packets_for(encoded.tobytes(), vehicle=int(spec["vehicle"]), camera=str(spec["camera"]),
-                              number=self.number, sim_time_ns=sim_time, width=width, height=height, format=fmt)
+                              number=self.number, sim_time_ns=sim_time, width=width, height=height, format=fmt,
+                              orientation=orientation)
         for index, packet in enumerate(packets):
             self.sock.sendto(packet, self.address)
             if index % BURST == BURST - 1:

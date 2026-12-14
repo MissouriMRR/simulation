@@ -30,8 +30,9 @@ def send_all(packets, port):
             time.sleep(0.0005)
 
 
-def make_packets(data=b"x" * 10, number=0, vehicle=0, camera="Cam", **kw):
-    return mc.packets_for(data, vehicle=vehicle, camera=camera, number=number, sim_time_ns=123456789, width=64, height=48, **kw)
+def make_packets(data=b"x" * 10, number=0, vehicle=0, camera="Cam", orientation=(1.0, 0.0, 0.0, 0.0), **kw):
+    return mc.packets_for(data, vehicle=vehicle, camera=camera, number=number, sim_time_ns=123456789, width=64, height=48,
+                          orientation=orientation, **kw)
 
 
 class Receiver(unittest.TestCase):
@@ -41,11 +42,13 @@ class Receiver(unittest.TestCase):
         self.addCleanup(self.rx.close)
 
     def test_a_small_picture_arrives_whole(self):
-        send_all(make_packets(b"\xff\xd8jpeg\xff\xd9", number=7, vehicle=2, camera="Down"), self.port)
+        send_all(make_packets(b"\xff\xd8jpeg\xff\xd9", number=7, vehicle=2, camera="Down", orientation=(0.5, -0.5, 0.25, 0.75)),
+                 self.port)
         frame = self.rx.get(timeout=2)
         self.assertEqual((frame.vehicle, frame.camera, frame.number, frame.sim_time_ns, frame.width, frame.height, frame.format),
                          (2, "Down", 7, 123456789, 64, 48, "jpeg"))
         self.assertEqual(frame.data, b"\xff\xd8jpeg\xff\xd9")
+        self.assertEqual(frame.orientation, (0.5, -0.5, 0.25, 0.75))
 
     def test_a_big_picture_is_split_and_put_back_together(self):
         data = bytes(range(256)) * 1000                                  # 256 kB
@@ -131,7 +134,7 @@ class Receiver(unittest.TestCase):
         self.assertFalse(mc._newer(5, 5))
 
     def test_image_without_opencv_explains_itself(self):
-        frame = mc.Frame(0, "C", 0, 0, 1, 1, "jpeg", b"x")
+        frame = mc.Frame(0, "C", 0, 0, 1, 1, "jpeg", b"x", (1.0, 0.0, 0.0, 0.0))
         with mock.patch.dict(sys.modules, {"cv2": None}):
             with self.assertRaises(RuntimeError) as caught:
                 frame.image()
@@ -140,7 +143,7 @@ class Receiver(unittest.TestCase):
     def test_save_writes_the_bytes(self):
         target = Path(tempfile.mkdtemp()) / "p.jpg"
         self.addCleanup(shutil.rmtree, target.parent, True)
-        mc.Frame(0, "C", 0, 0, 1, 1, "jpeg", b"\x01\x02").save(target)
+        mc.Frame(0, "C", 0, 0, 1, 1, "jpeg", b"\x01\x02", (1.0, 0.0, 0.0, 0.0)).save(target)
         self.assertEqual(target.read_bytes(), b"\x01\x02")
 
 
@@ -148,8 +151,8 @@ class Packets(unittest.TestCase):
     def test_the_header_is_what_the_docstring_says(self):
         packet = make_packets(b"data", number=9, vehicle=3, camera="Cam")[0]
         self.assertEqual(packet[:4], b"MRCF")
-        self.assertEqual(packet[4], 1)                              # version
-        self.assertEqual(mc.HEADER.size, 4 + 1 + 1 + 2 + 4 + 2 + 2 + 4 + 2 + 2 + 8 + 1)
+        self.assertEqual(packet[4], mc.FORMAT_JPEG)
+        self.assertEqual(mc.HEADER.size, 4 + 1 + 2 + 4 + 2 + 2 + 4 + 2 + 2 + 8 + 1 + 4 * 4)
         self.assertEqual(packet[mc.HEADER.size:], b"Camdata")
 
     def test_an_empty_picture_is_one_packet(self):
