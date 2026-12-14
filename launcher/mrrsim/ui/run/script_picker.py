@@ -1,4 +1,4 @@
-"""The checklist of "Add from a project..." and "Edit scripts...": the files of a project that can be run, each ticked to
+"""The checklist of "Add Script" and "Edit": the files of a project that can be run, each ticked to
 list it in the Scripts panel under the name typed next to it, and the name of the project's group."""
 from __future__ import annotations
 

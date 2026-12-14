@@ -84,7 +84,7 @@ Drone = tuple[int, str, int]  # a drone of mission_config.json: its id, IP and T
 def iarc_drones(project: Path | None) -> list[Drone]:
     """The drones of drones_in_mission in the project's mission_config.json, with their drone_info IP and port, by id."""
     if project is None:
-        raise ValueError("Run IARC runs a file of a project folder: list run.py of the IARC-10 folder (Add from a project...) "
+        raise ValueError("Run IARC runs a file of a project folder: list run.py of the IARC-10 folder (Add Script) "
                          "and pick it.")
     path = project / IARC_CONFIG
     try:

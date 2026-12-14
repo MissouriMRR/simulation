@@ -23,7 +23,7 @@ Or install it into a venv: `pip install -e launcher` gives you an `mrrsim` comma
 | `mrrsim gui` | open the window: pick a script, set vehicles / cameras / window size, Run (or Run IARC: the file as IARC-10's flight code, one drone per `drones_in_mission` entry of its `mission_config.json`, at the Huntsville field) and Stop (installed as `MRRSimulatorGUI.exe`) |
 | `mrrsim scripts` | list the examples and the scripts picked from your projects in the window, by group |
 | `mrrsim run takeoff_land.py` | run one script (a name from `scripts`, or a path); picks the right image and vehicle count from the file |
-| `mrrsim run flight\mission.py --project C:\code\proj` | run a file of an existing project folder: the whole folder is mounted at `/work` and importable, whatever depth the file is at (the window's **Add from a project...**: choose the project's root folder, tick its files and name each one) |
+| `mrrsim run flight\mission.py --project C:\code\proj` | run a file of an existing project folder: the whole folder is mounted at `/work` and importable, whatever depth the file is at (the window's Scripts panel, **Add Script**: choose the project's root folder, tick its files and name each one) |
 | `mrrsim run fly.py --project C:\code\proj --vehicles 4 --per-vehicle` | for a program that flies ONE vehicle and takes its number as `-i N`: start one copy per vehicle (`containers/script/mrrsim_fleet.py`), output shown as `[drone N] ...` |
 | `mrrsim pip install tqdm` | install Python packages the script images lack into `Documents\MRRSimulator\packages` (needs the internet once; also `pip remove NAME`, `pip list`, `pip reset`) |
 | `mrrsim designs` | list your vehicle designs (made in the Vehicle window: View > Vehicle) and the provided vehicle |

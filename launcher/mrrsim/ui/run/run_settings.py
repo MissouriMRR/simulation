@@ -88,7 +88,7 @@ class RunSettings(ttk.Frame):
             return
         if info is None:
             self.title_label.configure(text="No script selected")
-            self.details.configure(text="Pick an example, or list your project's scripts with Add from a project...")
+            self.details.configure(text="Pick an example, or list your project's scripts with Add Script")
             self.notes.configure(text="")
             return
         notes = []

@@ -1,5 +1,5 @@
 """The Scripts panel (ui/run/scripts_panel.py): the scripts picked from project folders by group, the checklist that
-picks them (script_picker.py), renaming and removing, and the examples."""
+picks them (script_picker.py), the buttons, the right-click menus, renaming and removing, and the examples."""
 import json
 import shutil
 import unittest
@@ -55,17 +55,115 @@ class ScriptsPanel(WindowTest):
         picker.ok()
         self.root.update()
 
+    def heading(self, text):
+        return next(i for i in self.panel.tree.get_children() if self.panel.tree.item(i, "text") == text)
+
     def select_heading(self, heading):
-        node = next(i for i in self.panel.tree.get_children() if self.panel.tree.item(i, "text") == heading)
-        self.panel.tree.selection_set(node)
+        self.panel.tree.selection_set(self.heading(heading))
         self.root.update()
 
-    def test_with_nothing_listed_there_is_a_hint_and_the_examples(self):
-        self.assertEqual(self.headings(), ["(none yet: Add from a project...)", "Examples"])
+    def menu(self, item):
+        """The right-click menu's entries of a row ("" for the empty space) as (label, state)."""
+        menu = self.panel.menu_for(item)
+        return [(menu.entrycget(i, "label"), menu.entrycget(i, "state"))
+                for i in range(menu.index("end") + 1) if menu.type(i) == "command"]
+
+    def right_click(self, item):
+        """Right-click the row `item` ("" for the empty space below the rows); returns the menu that opened."""
+        tree = self.panel.tree
+        self.root.update()
+        if item:
+            x, y, _w, _h = tree.bbox(item)
+        else:
+            x, y = 5, tree.winfo_height() - 3
+        opened = []
+        with mock.patch.object(panel_module.tk.Menu, "tk_popup", lambda menu, *_a: opened.append(menu)):
+            tree.event_generate("<Button-3>", x=x + 5, y=y + 3, rootx=tree.winfo_rootx() + x, rooty=tree.winfo_rooty() + y)
+        self.root.update()
+        return opened[0]
+
+    def test_with_nothing_listed_there_are_the_examples(self):
+        self.assertEqual(self.headings(), ["Examples"])
         self.assertIn("takeoff_land.py", [i.name for i in self.panel.infos.values()])
+
+    def test_the_buttons_are_add_script_left_then_install_and_refresh_right(self):
+        self.root.update()
+        row = self.panel.button_row
+        self.assertEqual(self.panel.add_button.cget("text"), "Add Script")
+        self.assertEqual(self.panel.install_button.cget("text"), "Install")
+        self.assertEqual(self.panel.refresh_button.cget("text"), panel_module.REFRESH)
+        add, install, refresh = (self.panel.add_button, self.panel.install_button, self.panel.refresh_box)
+        self.assertEqual(add.winfo_x(), 0)
+        self.assertLess(add.winfo_x() + add.winfo_width(), install.winfo_x())
+        self.assertLess(install.winfo_x() + install.winfo_width(), refresh.winfo_x())
+        self.assertEqual(refresh.winfo_x() + refresh.winfo_width(), row.winfo_width())  # at the right edge
+        self.assertEqual(refresh.winfo_width(), refresh.winfo_height())                 # square
+        self.assertEqual(refresh.winfo_height(), install.winfo_height())
+        self.assertEqual([w for w in row.winfo_children() if w not in (add, install, refresh)], [])
+
+    def test_buttons_that_do_not_fit_go_refresh_first_then_install_then_add_script(self):
+        add, install, refresh = (self.panel.add_button, self.panel.install_button, self.panel.refresh_box)
+        gap = self.app.px(6)
+        widths = [w.winfo_reqwidth() for w in (add, install, refresh)]
+        for width, shown in ((sum(widths) + 2 * gap, [add, install, refresh]),
+                             (sum(widths) + 2 * gap - 1, [add, install]),
+                             (widths[0] + widths[1] + gap - 1, [add]),
+                             (widths[0] - 1, [])):
+            self.panel.fit_buttons(width)
+            self.assertEqual([w for w in (add, install, refresh) if w.winfo_manager()], shown, width)
+
+    def test_refresh_reads_the_list_again(self):
+        project = self.make_project()
+        projects.save([projects.Group("codebase", project, [projects.Picked("Start", "main.py")])])
+        self.panel.refresh_button.invoke()
+        self.assertEqual(self.headings(), ["codebase", "Examples"])
+
+    def test_the_scroll_bar_shows_only_while_the_list_does_not_fit(self):
+        self.root.update()
+        self.assertEqual(self.panel.scrollbar.winfo_manager(), "")
+        project = self.make_project()
+        for n in range(40):
+            (project / f"s{n}.py").write_text("print(1)\n", encoding="utf-8")
+        projects.save([projects.Group("codebase", project, [projects.Picked(f"s{n}", f"s{n}.py") for n in range(40)])])
+        self.panel.refresh()
+        self.root.update()
+        self.assertEqual(self.panel.scrollbar.winfo_manager(), "grid")
+        projects.save([])
+        self.panel.refresh()
+        self.root.update()
+        self.assertEqual(self.panel.scrollbar.winfo_manager(), "")
+
+    def test_a_group_and_its_scripts_can_be_renamed_edited_and_removed_from_their_menu(self):
+        self.add(self.make_project(), main="Start")
+        entries = [("Rename", "normal"), ("Edit", "normal"), ("Remove", "normal")]
+        self.assertEqual(self.menu(self.heading("codebase")), entries)
+        script = self.panel.tree.get_children(self.heading("codebase"))[0]
+        self.assertEqual(self.menu(script), entries)
+
+    def test_an_examples_menu_is_grayed_out(self):
+        greyed = [("Rename", "disabled"), ("Edit", "disabled"), ("Remove", "disabled")]
+        examples = self.heading("Examples")
+        self.assertEqual(self.menu(examples), greyed)
+        self.assertEqual(self.menu(self.panel.tree.get_children(examples)[0]), greyed)
+
+    def test_right_clicking_a_row_selects_it_and_its_menu_acts_on_it(self):
+        self.add(self.make_project(), main="Start", flight__mission="Fly")
+        fly = self.panel.tree.get_children(self.heading("codebase"))[1]
+        menu = self.right_click(fly)
+        self.assertEqual(self.panel.tree.selection(), (fly,))
+        self.assertEqual(self.app.run_settings.title_label.cget("text"), "Fly")
+        with mock.patch.object(panel_module.simpledialog, "askstring", return_value="Land"):
+            menu.invoke(0)  # Rename
+        self.assertEqual(self.names_under("codebase"), ["Start", "Land"])
+
+    def test_the_empty_space_offers_add_script_and_refresh_and_keeps_the_selection(self):
         self.select("takeoff_land.py")
-        for button in (self.panel.edit_button, self.panel.rename_button, self.panel.remove_button):
-            self.assertIn("disabled", button.state())
+        menu = self.right_click("")
+        self.assertEqual(self.panel.selected().name, "takeoff_land.py")
+        self.assertEqual([menu.entrycget(i, "label") for i in range(menu.index("end") + 1)], ["Add Script", "Refresh"])
+        with mock.patch.object(panel_module.filedialog, "askdirectory", return_value="") as ask:
+            menu.invoke(0)
+        ask.assert_called_once()
 
     def test_every_row_of_the_script_list_has_room_for_its_text(self):
         from tkinter import font as tkfont
@@ -173,7 +271,7 @@ class ScriptsPanel(WindowTest):
         with mock.patch.object(panel_module.messagebox, "askyesno", return_value=True):
             self.panel.remove()
         self.assertEqual(projects.load(), [])
-        self.assertEqual(self.headings(), ["(none yet: Add from a project...)", "Examples"])
+        self.assertEqual(self.headings(), ["Examples"])
         self.assertTrue((project / "flight" / "mission.py").is_file())  # the student's files are never touched
 
     def test_removing_the_last_script_of_a_group_removes_the_group(self):
@@ -181,7 +279,7 @@ class ScriptsPanel(WindowTest):
         self.add(project, main="Start")
         self.panel.remove()
         self.assertEqual(projects.load(), [])
-        self.assertEqual(self.headings(), ["(none yet: Add from a project...)", "Examples"])
+        self.assertEqual(self.headings(), ["Examples"])
 
     def test_a_moved_file_or_folder_is_flagged(self):
         project = self.make_project()
@@ -194,7 +292,8 @@ class ScriptsPanel(WindowTest):
         self.assertEqual(self.headings(), ["codebase (folder not found)", "Examples"])
         self.select_heading("codebase (folder not found)")
         self.assertIn("This folder was not found", self.app.run_settings.notes.cget("text"))
-        self.assertNotIn("disabled", self.panel.remove_button.state())
+        self.assertEqual(self.menu(self.heading("codebase (folder not found)")),
+                         [("Rename", "normal"), ("Edit", "disabled"), ("Remove", "normal")])
 
     def test_project_folders_of_earlier_versions_are_listed(self):
         project = self.make_project()

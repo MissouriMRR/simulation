@@ -230,6 +230,7 @@ class Shared(WindowTest):
             bar.open("View")
         no_border.assert_called_once()  # its window has no frame line
         rows = [r for r in bar.popup.winfo_children() if r.winfo_children()]
+        self.assertEqual({int(r.cget("highlightthickness")) for r in rows}, {0})  # no outline: only right-click menus have one
         self.assertEqual([r.winfo_children()[1].cget("text") for r in rows],
                          ["Vehicle", "Scripts", "Simulator", "Run settings", "Console", "Values", "Reset layout"])
         self.assertEqual([r.winfo_children()[0].cget("text") for r in rows], [""] + [menubar.CHECK] * 5 + [""])
@@ -248,6 +249,39 @@ class Shared(WindowTest):
         browser.assert_called_once_with(window.DOCS_URL)
         bar.menus["Edit"].invoke("Preferences...")
         self.assertEqual(self.app._preferences.title(), "Preferences")
+
+    def test_the_dark_theme_draws_the_right_click_menus_too(self):
+        dark = window.colors.DARK_THEME
+        self.reopen_with(dark)
+        panel = self.app.scripts
+        examples = next(i for i in panel.tree.get_children() if panel.tree.item(i, "text") == "Examples")
+        with mock.patch.object(panel, "rename") as rename:
+            menu = panel.menu_for(examples)
+        self.assertIsInstance(menu, menubar.PopupMenu)
+        with mock.patch.object(menubar.embed, "no_border") as no_border:
+            menu.tk_popup(-30000, -30000)
+        no_border.assert_called_once()
+        self.assertEqual((menu.popup.winfo_rootx(), menu.popup.winfo_rooty()), (0, 0))  # moved onto the screen
+        rows = [r for r in menu.popup.winfo_children() if r.winfo_children()]
+        self.assertEqual([r.winfo_children()[1].cget("text") for r in rows], ["Rename", "Edit", "Remove"])
+        self.assertEqual({str(r.winfo_children()[1].cget("foreground")) for r in rows}, {dark["MUTED"]})  # grayed out
+        rows[0].winfo_children()[1].event_generate("<ButtonRelease-1>")
+        rename.assert_not_called()  # a grayed-out entry does nothing
+        menu._pressed(mock.Mock(x_root=-30000, y_root=-30000))  # a press outside the menu
+        self.assertIsNone(menu.popup)
+        with mock.patch.object(panel, "refresh") as panel_refresh:
+            menu = panel.menu_for("")
+            menu.tk_popup(0, 0)
+            row = next(r for r in menu.popup.winfo_children() if r.winfo_children())
+            outline = window.theme.mix(dark["SELECTION"], dark["SELECTION_TEXT"], 0.45)
+            self.root.update()  # shown, so it gets the pointer's events
+            row.event_generate("<Enter>")
+            self.assertEqual((str(row.cget("highlightbackground")), int(row.cget("highlightthickness"))), (outline, 1))
+            row.event_generate("<Leave>")
+            self.assertEqual(str(row.cget("highlightbackground")), dark["SURFACE"])  # no outline
+            menu.choose(next(e for e in menu.entries if e.get("label") == "Refresh"))
+        panel_refresh.assert_called_once()
+        self.assertIsNone(menu.popup)
 
     def test_the_default_layout_puts_scripts_left_the_work_in_the_center_console_below_and_values_right(self):
         areas = {name: (area.panels, area.active) for name, area in self.app.dock.layout.areas.items()}

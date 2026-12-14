@@ -106,6 +106,7 @@ class App:
         self.font_bold = tkfont.Font(family="Segoe UI", size=10, weight="bold")
         self.font_title = tkfont.Font(family="Segoe UI", size=14, weight="bold")
         self.font_category = tkfont.Font(family="Segoe UI", size=11, weight="bold")
+        self.font_icon = tkfont.Font(family="Segoe MDL2 Assets", size=12)  # Windows' own icons, as letters
         style = ttk.Style(self.root)
         self.painted = not appearance.native()  # the theme's Window colors are not Light's: draw the widgets in them
         if self.painted:
@@ -118,6 +119,7 @@ class App:
         style.configure("Accent.TButton", padding=(self.px(18), self.px(5)), font=self.font_bold)
         style.configure("Danger.TButton", padding=(self.px(12), self.px(5)), foreground=colors.ERROR, font=self.font_bold)
         style.configure("Small.TButton", padding=(self.px(9), self.px(5)))  # panels with many buttons
+        style.configure("Icon.TButton", padding=0, font=self.font_icon)  # an icon on a square button
         style.configure("SmallAccent.TButton", padding=(self.px(9), self.px(5)), font=self.font_bold)
         style.configure("TNotebook.Tab", padding=(self.px(20), self.px(6)), font=self.font_bold)
         style.configure("TLabelframe", padding=self.px(14))
