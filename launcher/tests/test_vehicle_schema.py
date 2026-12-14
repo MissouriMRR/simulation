@@ -185,6 +185,22 @@ class Consistency(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(names), len(vs.SENSORS) + len(vs.ACTUATORS) + 2)
 
+    def test_categories_name_real_settings_once_and_leave_what_a_part_is_on_top(self):
+        top_keys = {"id", "name", "enabled", "type", "parent-link", "child-link"}
+        for bt in vs.BLOCK_TYPES:
+            keys = [s.key for s in bt.settings]
+            placed = [key for _title, ks in vs.categories(bt) for key in ks]
+            self.assertEqual(len(placed), len(set(placed)), bt.title)
+            self.assertLessEqual(set(placed), set(keys), bt.title)
+            if placed:
+                self.assertLessEqual({k for k in keys if k not in placed}, top_keys, bt.title)
+        self.assertEqual([t for t, _ in vs.categories(vs.CAMERA)], ["Placement & labels", "Images", "Processing"])
+        self.assertEqual(vs.categories(vs.CAMERA)[0][1], ("origin", "annotation-settings", "gimbal"))
+        self.assertEqual(vs.categories(vs.CAMERA)[1][1][:2], ("mrrsim-camera-stream", "capture-interval"))
+        for bt in (vs.IMU, vs.GPS, vs.AIRSPEED, vs.BATTERY, vs.GIMBAL, vs.CONTROLLER, vs.VEHICLE):
+            self.assertEqual(vs.categories(bt), (), bt.title)
+        self.assertEqual(vs.ORIGIN.title, "Position/Rotation")
+
     def test_block_type_lookup(self):
         self.assertIs(vs.block_type("sensors", "lidar"), vs.LIDAR)
         self.assertIs(vs.block_type("actuators", "rotor"), vs.ROTOR)

@@ -63,11 +63,28 @@ class ApplyOptions(unittest.TestCase):
         self.assertIn("need --airsim", str(caught.exception))
 
     def test_resolution_and_fullscreen(self):
-        cli._apply_window_options(self.cfg, options(resolution="960x540", fullscreen=True))
+        self.assertTrue(cli._apply_window_options(self.cfg, options(resolution="960x540", fullscreen=True), False))
         self.assertEqual((self.cfg.unreal.width, self.cfg.unreal.height, self.cfg.unreal.windowed), (960, 540, False))
         other = default_config()
-        cli._apply_window_options(other, options())
+        self.assertFalse(cli._apply_window_options(other, options(), False))
         self.assertTrue(other.unreal.windowed)
+
+    def test_in_the_simulator_window_unreal_runs_in_a_window_and_fullscreen_is_the_windows(self):
+        self.assertTrue(cli._apply_window_options(self.cfg, options(fullscreen=True), True))
+        self.assertTrue(self.cfg.unreal.windowed)
+        fullscreen_config = default_config()
+        fullscreen_config.unreal.windowed = False  # [unreal] windowed = false
+        self.assertTrue(cli._apply_window_options(fullscreen_config, options(), True))
+        self.assertTrue(fullscreen_config.unreal.windowed)
+
+    def test_the_simulator_window_is_left_out_by_the_gui_a_dry_run_and_an_unreal_already_running(self):
+        base = dict(dry_run=False, no_unreal=False, no_sim_window=False)
+        with mock.patch("mrrsim.ui.simulator.embed.available", return_value=True):
+            self.assertTrue(cli._sim_window_wanted(argparse.Namespace(**base)))
+            for left_out in ("dry_run", "no_unreal", "no_sim_window"):
+                self.assertFalse(cli._sim_window_wanted(argparse.Namespace(**{**base, left_out: True})), left_out)
+        with mock.patch("mrrsim.ui.simulator.embed.available", return_value=False):
+            self.assertFalse(cli._sim_window_wanted(argparse.Namespace(**base)))
 
 
 class ValueChecks(unittest.TestCase):

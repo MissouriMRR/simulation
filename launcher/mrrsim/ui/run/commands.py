@@ -1,4 +1,4 @@
-"""What the Run tab says to the launcher and how it reads the launcher's answers (no widgets, so it is tested directly)."""
+"""What the window says to the launcher and how it reads the launcher's answers."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ from ...core import config, ports
 from ..common.launcher_process import cli_command, stop_file
 
 RESOLUTIONS = ["1280x720", "960x540", "640x360"]
-PROVIDED_CHOICE = "Provided vehicle"  # the Run tab's vehicle choice that means 'no design'
+PROVIDED_CHOICE = "Provided vehicle"  # Run settings' vehicle choice that means 'no design'
 MAX_VEHICLES = ports.MAX_VEHICLES
 STOPPED = 130  # the launcher's exit code after Ctrl+C or the Stop button
 
@@ -31,12 +31,12 @@ IARC_SPAWN_Z = -15.0  # the provided scene's spawn height (sim_config/scene_ardu
 
 # a fragment of a launcher log line -> what to tell the student (test_commands.py checks the launcher still logs each)
 PROGRESS = [
-    ("Checking that WSL is responsive", "Waking up WSL (the first start can take a minute)..."),
+    ("Checking that WSL is responsive", "Waking up WSL..."),
     ("preflight: checking", "Checking this computer..."),
-    ("started Unreal", "Starting the simulator..."),
-    ("loading scene", "Loading the scene..."),
-    ("starting SITL", "Starting the flight controller..."),
-    ("running script", "Running your script"),
+    ("started Unreal", "Starting simulator..."),
+    ("loading scene", "Loading scene..."),
+    ("starting SITL", "Starting flight controller..."),
+    ("running script", "Running script..."),
     ("shutting down", "Shutting down..."),
 ]
 
@@ -52,10 +52,13 @@ def _launcher(config_file: Path, *args: str) -> list[str]:
 def build_run_command(
     config_file: Path, script: Path, vehicles: int, cameras_off: bool, resolution: str | None,
     project: Path | None = None, script_args: str = "", design: str | None = None, per_vehicle: bool = False,
-    home: str | None = None, copy_env: dict[str, list[str]] | None = None,
+    home: str | None = None, copy_env: dict[str, list[str]] | None = None, shown_here: bool = False,
 ) -> list[str]:
-    """The command of a simulation run: `mrrsim run <script>` with the options picked in the Run tab."""
+    """The command of a simulation run: `mrrsim run <script>` with the options picked in Run settings. `shown_here`:
+    the Simulator panel shows the simulator, so the launcher opens no window of its own."""
     command = _launcher(config_file, "run", str(script), "--vehicles", str(vehicles))
+    if shown_here:
+        command.append("--no-sim-window")
     if project:
         command += ["--project", str(project)]
     if design:
@@ -81,8 +84,8 @@ Drone = tuple[int, str, int]  # a drone of mission_config.json: its id, IP and T
 def iarc_drones(project: Path | None) -> list[Drone]:
     """The drones of drones_in_mission in the project's mission_config.json, with their drone_info IP and port, by id."""
     if project is None:
-        raise ValueError("Run IARC runs a file of a project folder: add the IARC-10 folder (Add project folder...) and "
-                         "pick its run.py.")
+        raise ValueError("Run IARC runs a file of a project folder: list run.py of the IARC-10 folder (Add Script) "
+                         "and pick it.")
     path = project / IARC_CONFIG
     try:
         doc = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -110,12 +113,13 @@ def iarc_args(count: int) -> str:
 
 
 def iarc_command(config_file: Path, script: Path, drones: list[Drone], cameras_off: bool, resolution: str | None,
-                 project: Path | None = None) -> list[str]:
+                 project: Path | None = None, shown_here: bool = False) -> list[str]:
     """The command of the Run IARC button: `script` as IARC-10's flight code, one copy per drone, flying the IARC Drone
     from IARC_HOME; copy N reaches its SITL at drone N's IP."""
     return build_run_command(config_file, script, len(drones), cameras_off, resolution, project=project,
                              script_args=iarc_args(len(drones)), design=IARC_DESIGN, per_vehicle=True, home=IARC_HOME,
-                             copy_env={"SITL_MAVLINK_HOST": [ip for _number, ip, _port in drones]})
+                             copy_env={"SITL_MAVLINK_HOST": [ip for _number, ip, _port in drones]},
+                             shown_here=shown_here)
 
 
 def iarc_ports_problem(drones: list[Drone]) -> str | None:

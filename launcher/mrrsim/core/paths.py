@@ -121,7 +121,7 @@ def user_scripts_dir() -> Path:
 
 def vehicles_dir() -> Path:
     """The student's vehicle designs (Project AirSim robot configs made in the
-    Vehicles tab). MRRSIM_VEHICLES_DIR overrides it (tests, unusual setups)."""
+    Vehicle window). MRRSIM_VEHICLES_DIR overrides it (tests, unusual setups)."""
     override = os.environ.get("MRRSIM_VEHICLES_DIR")
     return Path(override) if override else work_dir() / "vehicles"
 

@@ -435,7 +435,7 @@ class Session:
             )
         if hold:
             command.append("--hold")
-        if cfg.freecam:  # the loader moves it for the Simulator tab
+        if cfg.freecam:  # the loader switches the cameras and moves the free camera for the window
             command += ["--freecam-port", str(ports.FREECAM_PORT)]
         self.podman.run_detached(
             cfg.image,

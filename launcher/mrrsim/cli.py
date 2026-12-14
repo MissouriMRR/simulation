@@ -164,7 +164,7 @@ def _override_resolution(cfg: config.Config, value: str) -> None:
 
 
 def _load_design(cfg: config.Config, name: str) -> tuple[str, dict]:
-    """A vehicle design made in the Vehicles tab, ready to be the template of
+    """A vehicle design made in the Vehicle window, ready to be the template of
     the scene: (slug, robot config). Refuses a design that would not work (the
     problems are listed)."""
     library = vehicle_design.Library(paths.vehicles_dir(), cfg.scene.config_dir)
@@ -178,7 +178,7 @@ def _load_design(cfg: config.Config, name: str) -> tuple[str, dict]:
     if errors:
         raise config.ConfigError(
             f"the vehicle design {name!r} has problems; fix them in the "
-            "Vehicles tab:\n  - " + "\n  - ".join(errors)
+            "Vehicle window:\n  - " + "\n  - ".join(errors)
         )
     why = design.runnable_problem()
     if why:
@@ -288,12 +288,22 @@ def _apply_home(
     return lat, lon, alt
 
 
-def _apply_window_options(cfg: config.Config, args: argparse.Namespace) -> None:
-    """--resolution and --fullscreen: the size and mode of the Unreal window."""
+def _sim_window_wanted(args: argparse.Namespace) -> bool:
+    """Is Unreal shown in the launcher's own simulator window (ui/simulator/sim_window.py)? Not when the GUI shows it,
+    nor without an Unreal started by this run, nor in a dry run, nor off Windows."""
+    from .ui.simulator import embed
+
+    return embed.available() and not (args.dry_run or args.no_unreal or args.no_sim_window)
+
+
+def _apply_window_options(cfg: config.Config, args: argparse.Namespace, sim_window: bool) -> bool:
+    """--resolution and --fullscreen: the size and mode of the Unreal window. In the simulator window Unreal always runs
+    in a window, and fullscreen is that window's; returns whether it is."""
     if args.resolution:
         _override_resolution(cfg, args.resolution)
-    if args.fullscreen:
-        cfg.unreal.windowed = False
+    fullscreen = args.fullscreen or not cfg.unreal.windowed
+    cfg.unreal.windowed = sim_window or not fullscreen
+    return fullscreen
 
 
 # === SCENE PREPARATION ========================================================
@@ -379,17 +389,20 @@ def _prepare_scene(
                     f"(receive them with mrrsim_camera.CameraReceiver)"
                 )
         return
-    if cameras and not pose and home is None:
-        if args.scene:
-            # the student's own scene is used as it is; doctor checks that it
-            # matches
-            return
-        if (
+    if cameras and not pose and home is None and (
+        # the student's own scene keeps its vehicles (doctor checks that they
+        # match), as does a configured scene that already has the right robots
+        args.scene
+        or (
             count > 1
             and (folder / current).is_file()
             and not scenecheck.check_scene(folder, current, count)
-        ):
-            return  # the configured scene already has the right robots
+        )
+    ):
+        cfg.scene.scene = scenegen.with_freecam(folder, current, window)
+        cfg.scene.freecam = True
+        print(f"generated {cfg.scene.scene}: {current} with the free camera")
+        return
     cfg.scene.scene = scenegen.generate(
         folder,
         current,
@@ -435,10 +448,15 @@ def _watch_stop_file(path: Path) -> None:
                 continue
             if stamp != last:
                 last = stamp
-                if not session.SHUTTING_DOWN.is_set():
-                    _thread.interrupt_main()
+                _stop_like_ctrl_c()
 
     threading.Thread(target=watch, name="stop-file", daemon=True).start()
+
+
+def _stop_like_ctrl_c() -> None:
+    """What Ctrl+C does, asked from another thread (the stop file, closing the simulator window)."""
+    if not session.SHUTTING_DOWN.is_set():
+        _thread.interrupt_main()
 
 
 # === COMMANDS: RUNNING ========================================================
@@ -451,7 +469,8 @@ def cmd_up(cfg: config.Config, args: argparse.Namespace) -> int:
     _apply_script_and_vehicles(cfg, args)
     pose = _apply_script_arguments(cfg, args)
     home = _apply_home(cfg, args)
-    _apply_window_options(cfg, args)
+    sim_window = _sim_window_wanted(args)
+    fullscreen = _apply_window_options(cfg, args, sim_window)
     cfg.validate()
     _prepare_scene(cfg, args, pose, home)
     want_script = not args.no_script
@@ -462,13 +481,23 @@ def cmd_up(cfg: config.Config, args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    window = None
+    if sim_window:
+        from .ui.simulator.sim_window import SimWindow
+
+        window = SimWindow(cfg, fullscreen, on_close=_stop_like_ctrl_c)
+        window.open()
     sess = session.Session(cfg, dry_run=args.dry_run)
-    return sess.up(
-        script=want_script,
-        keep=args.keep,
-        unreal=not args.no_unreal,
-        scene=not args.no_scene,
-    )
+    try:
+        return sess.up(
+            script=want_script,
+            keep=args.keep,
+            unreal=not args.no_unreal,
+            scene=not args.no_scene,
+        )
+    finally:
+        if window is not None:
+            window.close()
 
 
 def cmd_run(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -510,13 +539,12 @@ def cmd_doctor(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def cmd_scripts(cfg: config.Config, args: argparse.Namespace) -> int:
-    """`mrrsim scripts`: list your scripts, the examples and the project
-    folders, with what each one needs."""
-    found = scripts.discover(paths.user_scripts_dir(), cfg.scripts.dir)
-    print(f"your scripts:  {paths.user_scripts_dir()}")
+    """`mrrsim scripts`: list the examples and the scripts picked from project
+    folders in the window, by group, with what each one needs."""
+    found = scripts.discover(cfg.scripts.dir)
     print(f"examples:      {cfg.scripts.dir}\n")
     if not found:
-        print("no scripts found")
+        print("no examples found")
     for info in found:
         notes = [
             n
@@ -527,19 +555,16 @@ def cmd_scripts(cfg: config.Config, args: argparse.Namespace) -> int:
             )
             if n
         ]
-        label = "mine    " if info.group == scripts.MINE else "example "
         extra = "  [" + ", ".join(notes) + "]" if notes else ""
-        print(f"  {label}{info.name:28} {info.description[:60]}{extra}")
-    for folder in projects.load():
-        print(f"\nproject {folder}")
-        if not folder.is_dir():
+        print(f"  {info.name:28} {info.description[:60]}{extra}")
+    for group in projects.load():
+        print(f"\n{group.name}  ({group.root})")
+        if not group.root.is_dir():
             print("  (folder not found)")
             continue
-        scan = projects.scan(folder)
-        for info in scan.entries:
-            print(f"  {info.name:40} {info.description[:50]}")
-        if not scan.entries:
-            print("  no Python files")
+        for picked in group.scripts:
+            missing = "" if (group.root / picked.file).is_file() else "  (file not found)"
+            print(f"  {picked.file:40} {picked.name}{missing}")
     print(
         "\nrun one with:  mrrsim run <name>"
         "\n               mrrsim run <file> --project <folder>    (a file of "
@@ -574,7 +599,7 @@ def cmd_designs(cfg: config.Config, args: argparse.Namespace) -> int:
         ]
         print(f"  {name:30} {'; '.join(notes)}")
     if not names:
-        print("  none yet: open the Vehicles tab of the window and duplicate a vehicle")
+        print("  none yet: open View > Vehicle in the window and duplicate a vehicle")
     provided = ", ".join(p.stem for p in library.provided()) or "none"
     print(f"provided (read-only): {provided}")
     print("\nfly one with:  mrrsim run <script> --design <name>")
@@ -850,7 +875,7 @@ def _add_up_options(up: argparse.ArgumentParser, *, is_up: bool) -> None:
     up.add_argument(
         "--design",
         metavar="NAME",
-        help="fly a vehicle design made in the Vehicles tab (a name from your "
+        help="fly a vehicle design made in the Vehicle window (a name from your "
         "Documents folder, MRRSimulator, vehicles) instead of the "
         "provided vehicle; every vehicle of the run is a copy of it. Not "
         "together with --scene",
@@ -870,8 +895,11 @@ def _add_up_options(up: argparse.ArgumentParser, *, is_up: bool) -> None:
     up.add_argument(
         "--fullscreen",
         action="store_true",
-        help="fullscreen instead of the default window",
+        help="the simulator fills the screen instead of a window",
     )
+    up.add_argument(
+        "--no-sim-window", action="store_true", help=argparse.SUPPRESS
+    )  # the window shows the simulator in its Simulator panel
     if is_up:
         up.add_argument(
             "--script",
@@ -996,7 +1024,7 @@ def build_parser() -> argparse.ArgumentParser:
         "gui", help="open the window for picking and running scripts"
     ).set_defaults(func=cmd_gui)
     sub.add_parser(
-        "designs", help="list your vehicle designs (made in the Vehicles tab)"
+        "designs", help="list your vehicle designs (made in the Vehicle window)"
     ).set_defaults(func=cmd_designs)
     pipc = sub.add_parser(
         "pip",

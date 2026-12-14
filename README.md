@@ -80,7 +80,7 @@ Then set the distro to `mrr-test` in the installed `config\mrrsim.toml` too.
 ## Receiving a camera's pictures in your script
 
 A camera in the simulator can send its pictures to the Python script that is running, as UDP packets to a port you
-choose. Switch it on in the Vehicles tab (the setting is saved with the design):
+choose. Switch it on in the Vehicle window (View > Vehicle; the setting is saved with the design):
 
 1. Select the camera, open **Stream pictures to the script (UDP)** and set **Stream the pictures** to true. Pick the
    **Port** (default 5600), how many **Pictures per second** at most, the **Picture format** (JPEG, or lossless PNG)

@@ -139,17 +139,6 @@ class StreamsOfOddDesigns(unittest.TestCase):
                          [("DownCamera", 0), ("DownCamera", 1), ("Front", 0), ("Front", 1)])
 
 
-class CopyForAirSim(unittest.TestCase):
-    def test_the_copied_settings_are_plain_json_without_the_launchers_key(self):
-        design = vd.Design(design_with_stream())
-        text = design.airsim_json()
-        self.assertNotIn(camerastream.STREAM_KEY, text)
-        data = json.loads(text)                                         # valid JSON, no header comment
-        self.assertEqual(data["sensors"][0]["id"], design.doc["sensors"][0]["id"])
-        self.assertIn(camerastream.STREAM_KEY, json.dumps(design.doc))  # the design itself keeps it
-        self.assertEqual(scenecheck.ardupilot_ports(data), scenecheck.ardupilot_ports(design.doc))
-
-
 class Checks(unittest.TestCase):
     def issues(self, doc):
         return [i for i in vd.Design(doc).issues() if i.level in ("error", "warning")]

@@ -38,11 +38,15 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def rgb_message(width=64, height=48, color=(10, 200, 30), encoding="RGB", stamp=5):
+# The simulator puts the camera's pose (NED, rotation w, x, y, z) in every image message
+POSE = {"pos_x": 0.0, "pos_y": 0.0, "pos_z": 0.0, "rot_w": 1.0, "rot_x": 0.0, "rot_y": 0.0, "rot_z": 0.0}
+
+
+def rgb_message(width=64, height=48, color=(10, 200, 30), encoding="RGB", stamp=5, **pose):
     picture = np.zeros((height, width, 3), np.uint8)
     picture[:] = color
     return {"time_stamp": stamp, "width": width, "height": height, "encoding": encoding, "big_endian": False, "step": 1,
-            "data": picture.tobytes(), "annotations": []}
+            "data": picture.tobytes(), "annotations": [], **POSE, **pose}
 
 
 def stream(**spec):
@@ -53,7 +57,7 @@ def stream(**spec):
 
 def depth_message(width, height, meters, encoding="16FC1"):
     return {"time_stamp": 1, "width": width, "height": height, "encoding": encoding, "big_endian": False, "step": 2,
-            "data": np.full((height, width), meters, np.float16).tobytes(), "annotations": []}
+            "data": np.full((height, width), meters, np.float16).tobytes(), "annotations": [], **POSE}
 
 
 class Relay(unittest.TestCase):
@@ -81,10 +85,11 @@ class Relay(unittest.TestCase):
 
     def test_a_picture_arrives_with_its_colors_and_labels(self):
         _, callback = self.start()
-        callback("t", rgb_message(color=(10, 200, 30), stamp=77))
+        callback("t", rgb_message(color=(10, 200, 30), stamp=77, rot_w=0.5, rot_x=-0.5, rot_y=0.25, rot_z=0.75))
         frame = self.rx.get(timeout=2)
         self.assertEqual((frame.vehicle, frame.camera, frame.width, frame.height, frame.format, frame.sim_time_ns),
                          (0, "DownCamera", 64, 48, "jpeg", 77))
+        self.assertEqual(frame.orientation, (0.5, -0.5, 0.25, 0.75))
         image = frame.image()
         self.assertEqual(image.shape, (48, 64, 3))
         self.assertTrue(np.abs(image.astype(int) - np.array((10, 200, 30))).max() <= 6)   # BGR in, BGR out (JPEG is lossy)
@@ -107,7 +112,7 @@ class Relay(unittest.TestCase):
         _, callback = self.start(format="png")
         noise = np.random.default_rng(1).integers(0, 255, (480, 640, 3), dtype=np.uint8)
         message = {"time_stamp": 1, "width": 640, "height": 480, "encoding": "RGB", "big_endian": False, "step": 1,
-                   "data": noise.tobytes(), "annotations": []}
+                   "data": noise.tobytes(), "annotations": [], **POSE}
         callback("t", message)
         frame = self.rx.get(timeout=3)
         self.assertGreater(len(frame.data), mrrsim_camera.MAX_DATAGRAM)

@@ -1,7 +1,8 @@
 """Finding and describing user scripts
 
-A script is a top-level `*.py` file. Two folders are searched: the user's own
-(Documents\\MRRSimulator\\scripts) and the examples that ship with the install.
+A script is a top-level `*.py` file. The examples that ship with the install are
+listed from their folder; the scripts of the student's projects are picked in the
+window (projects.py).
 
 A script can say how many vehicles it wants in a comment near the top:
     # mrrsim: vehicles=2
@@ -121,16 +122,12 @@ def describe(path: Path, group: str = MINE) -> ScriptInfo:
                       has_main=_has_main_guard(tree), imports=imports)
 
 
-def discover(user_dir: Path | None, example_dir: Path | None) -> list[ScriptInfo]:
-    """The student's scripts first, then the examples, each group sorted by name."""
-    found: list[ScriptInfo] = []
-    for folder, group in ((user_dir, MINE), (example_dir, EXAMPLES)):
-        if folder is None or not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.py"), key=lambda p: p.name.lower()):
-            if not path.name.startswith("_") and path.is_file():
-                found.append(describe(path, group))
-    return found
+def discover(example_dir: Path) -> list[ScriptInfo]:
+    """The examples, sorted by name."""
+    if not example_dir.is_dir():
+        return []
+    return [describe(path, EXAMPLES) for path in sorted(example_dir.glob("*.py"), key=lambda p: p.name.lower())
+            if not path.name.startswith("_") and path.is_file()]
 
 
 def args_file() -> Path:
@@ -178,16 +175,3 @@ def split_args(text: str) -> list[str]:
     container, so it is split the way a Linux shell does it: a backslash escapes the next character (`C:\\data`
     becomes `C:data`). Raises ValueError for a quote that is never closed."""
     return shlex.split(text, posix=True)
-
-
-def copy_to(example: ScriptInfo, user_dir: Path) -> Path:
-    """Copy an example into the student's folder, never overwriting: foo.py, foo_copy.py, foo_copy2.py ..."""
-    user_dir.mkdir(parents=True, exist_ok=True)
-    stem, suffix = example.path.stem, example.path.suffix
-    target = user_dir / example.path.name
-    n = 0
-    while target.exists():
-        n += 1
-        target = user_dir / f"{stem}_copy{'' if n == 1 else n}{suffix}"
-    target.write_bytes(example.path.read_bytes())
-    return target

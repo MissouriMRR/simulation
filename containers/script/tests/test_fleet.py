@@ -32,7 +32,8 @@ def free_udp_port() -> int:
 
 def picture_packet(vehicle: int, camera: str = "Down") -> bytes:
     return mrrsim_camera.packets_for(
-        b"jpeg-bytes", vehicle=vehicle, camera=camera, number=1, sim_time_ns=0, width=2, height=2
+        b"jpeg-bytes", vehicle=vehicle, camera=camera, number=1, sim_time_ns=0, width=2, height=2,
+        orientation=(1.0, 0.0, 0.0, 0.0),
     )[0]
 
 
@@ -119,7 +120,8 @@ class Relay(unittest.TestCase):
         with mrrsim_camera.CameraReceiver(mrrsim_fleet.relay_port(port, 1), host="127.0.0.1") as receiver:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
                 for packet in mrrsim_camera.packets_for(
-                    b"x" * 3000, vehicle=1, camera="Down", number=7, sim_time_ns=5, width=4, height=3
+                    b"x" * 3000, vehicle=1, camera="Down", number=7, sim_time_ns=5, width=4, height=3,
+                    orientation=(1.0, 0.0, 0.0, 0.0),
                 ):
                     sender.sendto(packet, ("127.0.0.1", port))
             frame = receiver.get(timeout=3)

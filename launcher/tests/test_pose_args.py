@@ -231,7 +231,6 @@ class Generator(Base):
     def test_it_works_with_a_vehicle_design(self):
         doc = scenecheck.load_jsonc(SIM / ROBOT)
         design = vd.Design(doc)
-        design.fix_legacy()
         name = scenegen.generate(self.dir, BASE, 2, design=("my_quad", design.doc), pose=Pose((3.0, 4.0, -5.0), (0.0, 0.0, 30.0)))
         self.assertIn("design_my_quad", name)
         self.assertIn(Pose((3.0, 4.0, -5.0), (0.0, 0.0, 30.0)).tag(), name)
@@ -310,6 +309,21 @@ class CommandLine(Base):
             self.assertEqual(robots[0], self.robots(BASE)[0])               # the vehicle as the scene has it
             self.assertTrue(self.cfg.scene.freecam)
             self.cfg.scene.scene = BASE
+
+    def test_your_own_scene_gains_the_free_camera_in_a_copy_and_keeps_its_vehicles(self):
+        two = scenegen.generate(self.dir, BASE, 2)  # a scene with two vehicles of its own
+        before = (self.dir / two).read_text(encoding="utf-8")
+        said = self.prepare(None, scene=two)
+        self.assertEqual(self.cfg.scene.scene, f"{Path(two).stem}_freecam.jsonc")
+        self.assertEqual([r["name"] for r in self.robots(self.cfg.scene.scene)],
+                         [r["name"] for r in self.robots(two)] + [scenegen.FREECAM])
+        self.assertTrue(self.cfg.scene.freecam)
+        self.assertEqual((self.dir / two).read_text(encoding="utf-8"), before)     # the scene itself is not changed
+        self.assertIn("with the free camera", said)
+        copy = self.cfg.scene.scene
+        self.prepare(None, scene=copy)                                              # a copy is not copied again
+        self.assertEqual(self.cfg.scene.scene, copy)
+        self.assertEqual([r["name"] for r in self.robots(copy)].count(scenegen.FREECAM), 1)
 
     def test_a_pose_cannot_be_combined_with_your_own_scene(self):
         with self.assertRaises(config.ConfigError) as caught:

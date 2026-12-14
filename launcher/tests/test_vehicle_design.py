@@ -284,19 +284,9 @@ class Editing(unittest.TestCase):
     def test_provided_vehicles_are_read_only(self):
         d = vd.Design(scenecheck.load_jsonc(PROVIDED), name="p", provided=True)
         for action in (lambda: d.add_block(vs.GPS), lambda: d.set_value(vd.BlockRef("vehicle"), ("physics-type",), "x"),
-                       lambda: d.remove_block(vd.BlockRef("sensors", 0)), lambda: d.rename_block(vd.BlockRef("links", 0), "Z"),
-                       lambda: d.fix_legacy(), lambda: d.replace_document({})):
+                       lambda: d.remove_block(vd.BlockRef("sensors", 0)), lambda: d.rename_block(vd.BlockRef("links", 0), "Z")):
             with self.assertRaises(vd.DesignError):
                 action()
-
-    def test_replace_document_is_one_undo_step(self):
-        d = quad()
-        d.replace_document({"physics-type": "non-physics"})
-        self.assertEqual(d.doc, {"physics-type": "non-physics"})
-        d.undo()
-        self.assertEqual(len(d.blocks("links")), 5)
-        with self.assertRaises(vd.DesignError):
-            d.replace_document([])
 
 
 class Validation(unittest.TestCase):
@@ -304,32 +294,7 @@ class Validation(unittest.TestCase):
         found = quad().issues()
         self.assertEqual([i.level for i in found if i.level != "info"], ["warning"])
         self.assertIn("use-sensor-distance", found[0].message)
-
-    def test_fix_spellings_clears_the_warning(self):
-        d = quad()
-        self.assertEqual(d.fix_legacy(), 1)
-        self.assertEqual(d.doc["controller"]["ardupilot-settings"]["use-sensor-distance"], False)
-        self.assertNotIn("use-distance-sensor", d.doc["controller"]["ardupilot-settings"])
-        self.assertEqual([i for i in d.issues() if i.level in ("warning", "error")], [])
-        self.assertEqual(d.fix_legacy(), 0)
-
-    def test_other_legacy_spellings_are_fixed_too(self):
-        d = quad()
-        gps = d.find("sensors", "GPS")
-        d.get(gps).update({"eph-time-constant": 0.5, "eph-min_2d": 2.0})
-        baro = d.add_block(vs.BAROMETER)
-        d.get(baro).update({"pressure-factor-sigma": 0.1, "uncorrelated-noise-sigma": 0.2})
-        lidar = d.add_block(vs.LIDAR)
-        del d.get(lidar)["vertical-fov-upper-deg"]
-        d.get(lidar).update({"lidar-type": "generic-cylindrical", "vertical-fov-start-deg": -10})
-        self.assertGreaterEqual(len([i for i in d.issues() if i.level == "warning"]), 7)
-        self.assertEqual(d.fix_legacy(), 7)
-        self.assertEqual(d.get(gps)["eph-time-const"], 0.5)
-        self.assertEqual(d.get(gps)["eph-min-2d"], 2.0)
-        self.assertEqual(d.get(baro)["pressure_factor_sigma"], 0.1)
-        self.assertEqual(d.get(lidar)["lidar-type"], "generic_cylindrical")
-        self.assertEqual(d.get(lidar)["vertical-fov-upper-deg"], -10)
-        self.assertEqual([i for i in d.issues() if i.level == "warning"], [])
+        self.assertTrue(found[0].message.endswith("it reads 'use-sensor-distance'."))   # and nothing about a fix
 
     def test_missing_required_settings(self):
         d = quad()
@@ -404,6 +369,14 @@ class Validation(unittest.TestCase):
         self.assertTrue(any(f"{order[1]['id']!r} more than once" in m for m in errors), errors)
         self.assertTrue(any("does not list the rotor 'Prop_RR_actuator'" in m for m in errors), errors)
         self.assertEqual(messages(quad(), "error"), [])
+
+    def test_an_order_entry_with_no_rotor_named_leaves_that_rotor_unlisted(self):
+        """Emptying one entry's rotor (scrolling past its dropdown did) made the check compare text with None."""
+        d = quad()
+        order = d.doc["controller"]["ardupilot-settings"]["actuator-order"]
+        rotor = order[1].pop("id")
+        errors = messages(d, "error")
+        self.assertTrue(any(f"does not list the rotor {rotor!r}" in m for m in errors), errors)
 
     def test_conditional_settings(self):
         d = quad()

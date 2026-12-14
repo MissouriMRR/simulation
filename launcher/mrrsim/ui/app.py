@@ -1,7 +1,8 @@
 """The window: pick a script, press Run.
 
-`App` is the shell. Each of the app's tabs own behavior is in its
-folder: ui/run, ui/vehicles, ui/simulator. Shared pieces are in ui/common.
+`App` is the shell: the menu, the toolbar, the dock of panels and the status bar. The panels are made here and put in
+the dock (ui/dock); each panel's behavior is in its folder: ui/run (Scripts, Run settings, the toolbar and what its
+buttons do), ui/simulator. The vehicle designer is a window of its own (ui/vehicles, View > Vehicle).
 
 The window does not start the simulator itself. It runs the command-line launcher (`mrrsim run <script> ...`) as a
 background process and shows what it prints.
@@ -13,23 +14,47 @@ import queue
 import sys
 import tkinter as tk
 import traceback
+import webbrowser
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
 from ..core import config, paths
 from ..designs import vehicle_design
-from .common import colors
+from .common import colors, theme
 from .common.launcher_process import Runner
-from .run.run_tab import RunTab
-from .simulator.simulator_tab import SimulatorTab
-from .vehicles.vehicle_tab import VehiclesTab
+from .common.menubar import DropMenu, MenuBar
+from .common.output import ConsolePanel
+from .common.values import ValueTiles
+from .dock import model, store
+from .dock.dock import DockManager
+from .preferences import appearance
+from .preferences.preferences_window import PreferencesWindow
+from .run.run_controller import RunController
+from .run.run_settings import RunSettings
+from .run.scripts_panel import ScriptsPanel
+from .run.toolbar import Toolbar
+from .simulator import embed
+from .simulator.simulator_panel import SimulatorPanel
+from .vehicles.vehicle_window import VehicleWindow
 
 POLL_MS = 100       # how often the window takes what the launcher printed
 CLOSE_WAIT_S = 60   # closing during a run: how long the launcher gets to shut everything down before it is killed
+SAVE_MS = 500       # the layout is saved this long after the last change to it
+START_SIZE = (1780, 1000)  # the first start's window (before scaling); the Vehicle window opens at 85% of it
+DOCS_URL = "https://missourimrr.github.io/simulation/"  # Help > Documentation
+# the panels, in the order their tabs start in each area
+PANELS = [
+    model.PanelSpec("scripts", "Scripts", "left"),
+    model.PanelSpec("simulator", "Simulator", "center"),
+    model.PanelSpec("run_settings", "Run settings", "center"),
+    model.PanelSpec("console", "Console", "bottom"),
+    model.PanelSpec("values", "Values", "right"),
+]
+START_ACTIVE = {"center": "run_settings"}  # the tab showing in an area at the first start (else its first tab)
 
 
 class App:
-    """The window: the tabs, the fonts and styles they use, and the launcher process they share."""
+    """The window: the panels, the fonts and styles they use, and the launcher process they share."""
 
     def __init__(self, root: tk.Tk, cfg: config.Config, runner: Runner | None = None) -> None:
         self.root, self.cfg = root, cfg
@@ -37,17 +62,24 @@ class App:
         self.closing = False           # the window closes as soon as the run has stopped
         self._closing_left_s = 0.0     # while closing: the time left before the launcher is killed
         self._poll_id: str | None = None
+        self._save_id: str | None = None
         self._alive = True             # False once the window is destroyed
+        self._placed = False           # True once the window has its starting size and place
+        self.reopen = False            # Preferences' Save: open a new window once this one has closed (main)
+        self._preferences: PreferencesWindow | None = None
 
+        appearance.apply(appearance.load())  # the saved colors, before any widget takes one
         self.scale = max(1.0, root.winfo_fpixels("1i") / 96)  # 1.25 at 125% screen scaling
         root.title("MRRSimulator")
         self._set_icon()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.report_callback_exception = self._callback_failed
         root.bind("<Destroy>", self._on_destroy, add="+")
+        root.bind("<Configure>", self._on_configure, add="+")
         self._build()
-        self.run_tab.refresh()
-        self._fit_to_screen()
+        self.scripts.refresh()
+        self._place_window()
+        self.dark_title_bar(root)
         self._poll_id = root.after(POLL_MS, self._poll)
 
     # ---------------------------------------------------------------------------------- layout
@@ -66,93 +98,197 @@ class App:
         return int(round(n * self.scale))
 
     def _style(self) -> None:
-        """The fonts and the ttk styles every tab uses."""
+        """The fonts and the ttk styles every tab uses, in the theme's colors when it is drawn (see common/theme.py)."""
         base = tkfont.nametofont("TkDefaultFont")
         base.configure(family="Segoe UI", size=10)
         tkfont.nametofont("TkTextFont").configure(family="Segoe UI", size=10)
         self.font = base
         self.font_bold = tkfont.Font(family="Segoe UI", size=10, weight="bold")
         self.font_title = tkfont.Font(family="Segoe UI", size=14, weight="bold")
-        self.font_status = tkfont.Font(family="Segoe UI", size=11, weight="bold")
+        self.font_category = tkfont.Font(family="Segoe UI", size=11, weight="bold")
+        self.font_icon = tkfont.Font(family="Segoe MDL2 Assets", size=12)  # Windows' own icons, as letters
         style = ttk.Style(self.root)
+        self.painted = not appearance.native()  # the theme's Window colors are not Light's: draw the widgets in them
+        if self.painted:
+            style.theme_use(theme.THEME)  # first: the sizes below are set for the style in use
         # a row is the text plus generous air above and below, so neighboring rows never touch
         style.configure("Treeview", rowheight=self.font.metrics("linespace") + self.px(18), font=self.font)
-        style.configure("Dense.Treeview", rowheight=self.font.metrics("linespace") + self.px(9), font=self.font)  # the Vehicles tab
+        style.configure("Dense.Treeview", rowheight=self.font.metrics("linespace") + self.px(9), font=self.font)  # the Vehicle window
         style.configure("TButton", padding=(self.px(14), self.px(8)))
-        style.configure("Accent.TButton", padding=(self.px(22), self.px(10)), font=self.font_bold)
-        style.configure("Small.TButton", padding=(self.px(9), self.px(5)))  # the Vehicles tab packs many buttons
+        style.configure("Tool.TButton", padding=(self.px(12), self.px(5)))  # the toolbar
+        style.configure("Accent.TButton", padding=(self.px(18), self.px(5)), font=self.font_bold)
+        style.configure("Danger.TButton", padding=(self.px(12), self.px(5)), foreground=colors.ERROR, font=self.font_bold)
+        style.configure("Small.TButton", padding=(self.px(9), self.px(5)))  # panels with many buttons
+        style.configure("Icon.TButton", padding=0, font=self.font_icon)  # an icon on a square button
         style.configure("SmallAccent.TButton", padding=(self.px(9), self.px(5)), font=self.font_bold)
-        style.configure("Danger.TButton", padding=(self.px(14), self.px(8)), foreground=colors.ERROR, font=self.font_bold)
         style.configure("TNotebook.Tab", padding=(self.px(20), self.px(6)), font=self.font_bold)
         style.configure("TLabelframe", padding=self.px(14))
         style.configure("TLabelframe.Label", font=self.font_bold)
         style.configure("TCheckbutton", padding=(0, self.px(4)))
+        if self.painted:
+            theme.paint(self.root, style)
 
-    def _fit_to_screen(self) -> None:
-        """Start at a comfortable size, but never taller or wider than the screen; the window cannot get
-        smaller than its contents need (the output pane is what gives way first)."""
+    def dark_title_bar(self, window: tk.Misc) -> None:
+        """A drawn theme with a dark window gets a dark title bar too (the main window's and the Preferences'). Call it
+        after the window's other settings: Tk makes the frame (title bar) again when one of them changes."""
+        if self.painted and appearance.is_dark(colors.WINDOW):
+            window.update()  # shown and settled: its frame is the one that stays
+            embed.dark_title_bar(int(window.wm_frame(), 16))
+
+    def _room(self) -> tuple[int, int]:
+        """The most room the window may take on the screen (leaving the taskbar and some air)."""
+        return self.root.winfo_screenwidth() - self.px(40), self.root.winfo_screenheight() - self.px(90)
+
+    def _place_window(self) -> None:
+        """Open where the window was last, at the size it had (maximized if it was), but never bigger than the screen;
+        the first time, at a comfortable size. The window cannot get smaller than its contents need."""
         root = self.root
         root.update_idletasks()
-        room_w, room_h = root.winfo_screenwidth() - self.px(40), root.winfo_screenheight() - self.px(90)
+        room_w, room_h = self._room()
         need_w, need_h = min(root.winfo_reqwidth(), room_w), min(root.winfo_reqheight(), room_h)
         root.minsize(need_w, need_h)
-        root.geometry(f"{min(max(self.px(1160), need_w), room_w)}x{min(max(self.px(800), need_h), room_h)}")
+        layout = self.dock.layout
+        saved = store.window_geometry(layout.geometry, room_w, room_h, embed.on_a_monitor)
+        start_w, start_h = (self.px(n) for n in START_SIZE)
+        root.geometry(saved or f"{min(max(start_w, need_w), room_w)}x{min(max(start_h, need_h), room_h)}")
+        if layout.zoomed:
+            root.state("zoomed")
+        self._placed = True
 
     def _build(self) -> None:
-        """The styles, then the three tabs and the design library they share."""
+        """The styles, the menu, toolbar, dock and status bar, then the panels and the design library they share."""
         root = self.root
         self._style()
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(0, weight=1)
-        self.tabs = ttk.Notebook(root)  # Run | Vehicles | Simulator
-        self.tabs.grid(row=0, column=0, sticky="nsew")
+        root.rowconfigure(2, weight=1)  # rows: a drawn theme's menu bar, the toolbar, the dock, the status bar
         self.library = vehicle_design.Library(paths.vehicles_dir(), self.cfg.scene.config_dir)
         try:
             self.library.ensure_shipped()  # the IARC Drone and any other shipped design: in every list from the start
         except OSError:
             pass  # the folder cannot be written now; Run IARC tries again and says why
-        self.run_tab = RunTab(self.tabs, self)
-        self.tabs.add(self.run_tab, text="Run")
-        self.vehicles_tab = VehiclesTab(self.tabs, self, self.library, on_selection_changed=self.run_tab.refresh_design_choices)
-        self.tabs.add(self.vehicles_tab, text="Vehicles")
-        self.simulator_tab = SimulatorTab(self.tabs, self)
-        self.tabs.add(self.simulator_tab, text="Simulator")
-        self.run_tab.refresh_design_choices()
+        self.controller = RunController(self)
+        self.toolbar = Toolbar(root, self, self.controller)
+        self.toolbar.grid(row=1, column=0, sticky="ew")
+        self.dock = DockManager(root, PANELS, store.load(PANELS, self.scale, START_ACTIVE, self._room()), px=self.px,
+                                font=self.font, default=lambda: model.default_layout(PANELS, self.scale, START_ACTIVE),
+                                on_change=self._dock_changed)
+        self.dock.outer.grid(row=2, column=0, sticky="nsew")
+        status_bar = tk.Frame(root, background=colors.STATUS_BAR)
+        status_bar.grid(row=3, column=0, sticky="ew")
+        self.status = tk.Label(status_bar, text="", anchor="w", justify="left", font=self.font,
+                               background=colors.STATUS_BAR, padx=self.px(10), pady=self.px(3))
+        self.status.pack(fill="x")
+        status_bar.bind("<Configure>", lambda e: self.status.configure(wraplength=max(e.width - self.px(20), 1)))
 
-    # ------------------------------------------------------------------------------------ shared by the tabs
-    @property
-    def _outputs(self) -> tuple:
-        """The two output views: the Run tab's and the Simulator tab's."""
-        return self.run_tab.output, self.simulator_tab.output
+        # the panels: children of the window, shown by the dock wherever their tabs are
+        self.console = ConsolePanel(root, self)
+        values_panel = ttk.Frame(root, padding=(0, self.px(8), self.px(6), 0))
+        self.values = ValueTiles(values_panel, self)
+        self.values.pack(fill="x")
+        self.run_settings = RunSettings(root, self)
+        self.scripts = ScriptsPanel(root, self)
+        self.simulator = SimulatorPanel(root, self)
+        for panel, widget in (("scripts", self.scripts), ("simulator", self.simulator), ("run_settings", self.run_settings),
+                              ("console", self.console), ("values", values_panel)):
+            self.dock.attach(panel, widget)
+        self.vehicle_window = VehicleWindow(self, self.library, tuple(self.px(n) for n in START_SIZE),
+                                            on_selection_changed=self.run_settings.refresh_design_choices)
+        self.vehicles_tab = self.vehicle_window.designer
+        self._menus()
+        self.dock.apply()
+        self.run_settings.refresh_design_choices()
+        self.controller.set_idle("Ready")
 
-    @property
-    def _value_tiles(self) -> tuple:
-        """The two sets of value boxes: the Run tab's and the Simulator tab's."""
-        return self.run_tab.values, self.simulator_tab.values
+    def _menus(self) -> None:
+        """File, Edit, View and Help: Windows' own menu bar, or in a drawn theme one drawn in its colors (Windows draws
+        its menus light whatever the theme)."""
+        if self.painted:
+            menu = self.menubar = MenuBar(self.root, self.font, self.px)
+            menu.grid(row=0, column=0, sticky="ew")
+            submenus = [DropMenu() for _ in range(4)]
+        else:
+            menu, self.menubar = tk.Menu(self.root, tearoff=False), None
+            submenus = [tk.Menu(menu, tearoff=False) for _ in range(4)]
+        file_menu, edit, view, help_menu = submenus  # File: empty for now
+        edit.add_command(label="Preferences...", command=self.open_preferences)
+        help_menu.add_command(label="Documentation", command=lambda: webbrowser.open(DOCS_URL))  # in the default browser
+        view.add_command(label="Vehicle", command=self.vehicle_window.show)
+        view.add_separator()
+        for label, submenu in (("File", file_menu), ("Edit", edit), ("View", view), ("Help", help_menu)):
+            menu.add_cascade(label=label, menu=submenu)
+        self.dock.fill_view_menu(view)
+        if not self.painted:
+            self.root.configure(menu=menu)
 
+    # ------------------------------------------------------------------------------------ preferences
+    def open_preferences(self) -> None:
+        """Edit > Preferences: the Preferences window (the one already open, if there is one)."""
+        if self._preferences is not None and self._preferences.winfo_exists():
+            self._preferences.lift()
+            return
+        self._preferences = PreferencesWindow(self)
+
+    def reopen_window(self) -> bool:
+        """Close this window so main() opens a new one (built in the colors just saved), keeping the layout. Not during
+        a run, and not when unsaved design changes are kept; returns whether the window is closing."""
+        if self.runner.running:
+            return False
+        self.save_layout()
+        if not self.vehicles_tab.confirm_discard():
+            return False
+        self.simulator.release()
+        self.reopen = True
+        self.root.destroy()
+        return True
+
+    # ------------------------------------------------------------------------------------ the layout
+    def _dock_changed(self) -> None:
+        """Panels moved, closed, opened or resized: refit the simulator, save soon."""
+        self.simulator.dock_changed()
+        self._save_soon()
+
+    def _on_configure(self, event: tk.Event) -> None:
+        """The window moved or changed size: remember it (its normal size and place; maximized only as a flag)."""
+        if event.widget is not self.root or not self._placed:
+            return
+        state = self.root.state()
+        if state == "normal":
+            self.dock.layout.geometry = self.root.geometry()
+        if state in ("normal", "zoomed"):
+            self.dock.layout.zoomed = state == "zoomed"
+            self._save_soon()
+
+    def _save_soon(self) -> None:
+        if self._save_id is not None:
+            self.root.after_cancel(self._save_id)
+        self._save_id = self.root.after(SAVE_MS, self.save_layout)
+
+    def save_layout(self) -> None:
+        """Write the layout file now."""
+        if self._save_id is not None:
+            self.root.after_cancel(self._save_id)
+            self._save_id = None
+        store.save(self.dock.layout)
+
+    # ------------------------------------------------------------------------------------ shared by the panels
     def show_output(self, text: str, tag: str | None = None) -> None:
-        """A line of output, in the Run tab and in the Simulator tab."""
-        for view in self._outputs:
-            view.append(text, tag)
+        """A line of output in the Console (it keeps every line while it is closed)."""
+        self.console.output.append(text, tag)
 
     def note(self, text: str) -> None:
         """A line of the window's own (not the launcher's), shown in the muted color."""
         self.show_output(text, "note")
 
     def clear_output(self) -> None:
-        """Empty both output views."""
-        for view in self._outputs:
-            view.clear()
+        self.console.output.clear()
 
     def set_value(self, key: str, number: float | None) -> None:
-        """A new Altitude or Throttle, in the value boxes of both tabs."""
-        for tiles in self._value_tiles:
-            tiles.set(key, number)
+        """A new Altitude or Throttle in the value boxes (kept while the Values panel is closed)."""
+        self.values.set(key, number)
 
     def reset_values(self) -> None:
-        """Empty the value boxes of both tabs (a new run starts)."""
-        for tiles in self._value_tiles:
-            tiles.reset()
+        """Empty the value boxes (a new run starts)."""
+        self.values.reset()
 
     # ------------------------------------------------------------------------------------ the launcher's output
     def _poll(self) -> None:
@@ -163,7 +299,7 @@ class App:
             while self._alive:
                 kind, payload = self.runner.events.get_nowait()
                 if kind == "line":
-                    self.run_tab.handle_line(str(payload))
+                    self.controller.handle_line(str(payload))
                 else:
                     self._finished(int(payload))
         except queue.Empty:
@@ -178,20 +314,22 @@ class App:
 
     def _finished(self, code: int) -> None:
         """The launcher ended: give the simulator window back, then close (if that was asked) or say how it went."""
-        self.simulator_tab.release()
+        self.simulator.release()
         if self.closing:
             self.root.destroy()
             return
-        self.run_tab.handle_exit(code)
+        self.controller.handle_exit(code)
 
     def _on_destroy(self, event: tk.Event) -> None:
-        """The window is gone, so its timer must not fire again (it would run inside another window's event loop)."""
+        """The window is gone, so its timers must not fire again (they would run inside another window's event loop)."""
         if event.widget is not self.root:
             return
         self._alive = False
-        if self._poll_id is not None:
-            self.root.after_cancel(self._poll_id)
-            self._poll_id = None
+        for name in ("_poll_id", "_save_id"):
+            pending = getattr(self, name)
+            if pending is not None:
+                self.root.after_cancel(pending)
+                setattr(self, name, None)
 
     def _callback_failed(self, kind: type, error: BaseException, trace) -> None:
         """A button or timer of the window failed. The windowed exe has no console for the traceback, so the student is
@@ -203,17 +341,19 @@ class App:
 
     def on_close(self) -> None:
         """The window's close button. Unsaved design changes are asked about; a running simulation is stopped first
-        (the script is killed and the launcher shuts everything down), and the window closes when it has."""
+        (the script is killed and the launcher shuts everything down), and the window closes when it has. The layout
+        is saved first."""
+        self.save_layout()
         if not self.vehicles_tab.confirm_discard():  # unsaved changes to a vehicle design
             return
         if self.runner.running:
             if not messagebox.askyesno("MRRSimulator", "A simulation is still running. Stop it and close this window?"):
                 return
             self.closing = True
-            self.run_tab.stop()
+            self.controller.stop()
             self._closing_left_s = CLOSE_WAIT_S
             return
-        self.simulator_tab.release()
+        self.simulator.release()
         self.root.destroy()
 
 
@@ -231,10 +371,12 @@ def main(cfg: config.Config | None = None) -> int:
     except (OSError, ValueError) as exc:  # not found, not readable, or not valid (ConfigError is a ValueError)
         _error_box(f"MRRSimulator could not read its settings:\n\n{exc}")
         return 2
-    root = tk.Tk()
-    App(root, cfg)
-    root.mainloop()
-    return 0
+    while True:  # a window closed by Preferences' Save is opened again, in the new colors
+        root = tk.Tk()
+        app = App(root, cfg)
+        root.mainloop()
+        if not app.reopen:
+            return 0
 
 
 def _error_box(message: str) -> None:

@@ -22,15 +22,3 @@ def open_folder(path: Path) -> None:
             subprocess.Popen(["xdg-open", str(path)])
     except OSError as exc:
         _could_not_open(path, exc)
-
-
-def show_file(path: Path) -> None:
-    """Show the file's folder in Explorer with the file selected (elsewhere: just its folder). A failure is said in
-    an error box."""
-    try:
-        if os.name == "nt":
-            subprocess.Popen(["explorer", f"/select,{path}"])  # explorer returns 1 even when it worked
-        else:
-            subprocess.Popen(["xdg-open", str(path.parent)])
-    except OSError as exc:
-        _could_not_open(path, exc)

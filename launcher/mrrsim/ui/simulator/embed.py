@@ -17,12 +17,16 @@ IS_WINDOWS = os.name == "nt"
 
 GWL_STYLE = -16
 GWL_EXSTYLE = -20
+GWLP_HWNDPARENT = -8  # a top-level window's owner
 WS_CHILD, WS_VISIBLE = 0x40000000, 0x10000000
 WS_POPUP, WS_CAPTION, WS_THICKFRAME, WS_SYSMENU = 0x80000000, 0x00C00000, 0x00040000, 0x00080000
 WS_MINIMIZEBOX, WS_MAXIMIZEBOX, WS_BORDER, WS_DLGFRAME = 0x00020000, 0x00010000, 0x00800000, 0x00400000
 WS_CLIPCHILDREN, WS_CLIPSIBLINGS = 0x02000000, 0x04000000
 WS_EX_APPWINDOW, WS_EX_WINDOWEDGE, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE = 0x40000, 0x100, 0x200, 0x1, 0x20000
+WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_NOACTIVATE = 0x80000, 0x20, 0x08000000
 SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED, SWP_SHOWWINDOW = 0x0004, 0x0010, 0x0020, 0x0040
+SWP_NOSIZE, SWP_NOMOVE = 0x0001, 0x0002
+DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE = 20, 34, 0xFFFFFFFE
 SW_SHOW = 5
 FRAME_STYLES = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER | WS_DLGFRAME | WS_POPUP
 FRAME_EX_STYLES = WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE
@@ -57,7 +61,10 @@ if IS_WINDOWS:
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
     user32.GetAncestor.restype = wintypes.HWND
+    user32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+    user32.MonitorFromRect.restype = wintypes.HMONITOR
 GA_ROOT = 2
+MONITOR_DEFAULTTONULL = 0
 
 
 def available() -> bool:
@@ -114,6 +121,56 @@ def window_rect(hwnd: int) -> tuple[int, int, int, int]:
     rect = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
+
+
+def click_through(hwnd: int) -> None:
+    """The mouse passes through this window."""
+    if IS_WINDOWS:
+        ex_style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
+
+
+def _dwm_set(hwnd: int, attribute: int, value: int) -> bool:
+    """Set a window attribute the desktop window manager draws by; False where Windows has no such attribute."""
+    if not IS_WINDOWS:
+        return False
+    data = ctypes.c_uint(value)
+    try:
+        return ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), attribute, ctypes.byref(data),
+                                                          ctypes.sizeof(data)) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def dark_title_bar(hwnd: int) -> None:
+    """Draw this top-level window's title bar dark (Windows 10 20H1 and later)."""
+    if _dwm_set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 1):
+        # a window already shown keeps its light title bar until its frame is drawn again
+        user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+
+
+def no_border(hwnd: int) -> None:
+    """No frame line around this pop-up window: Windows 11 draws a thin light one around every window (Windows 10 has
+    none to remove)."""
+    _dwm_set(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE)
+
+
+def keep_in_front_of(hwnd: int, owner: int) -> None:
+    """Make the top-level window `hwnd` owned by `owner`, so Windows always keeps it in front of it, while it keeps
+    its minimize and maximize buttons and its own taskbar button (Tk's `wm transient` takes both away)."""
+    if not IS_WINDOWS:
+        return
+    user32.SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner)
+    user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_APPWINDOW)
+    user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+
+
+def on_a_monitor(x: int, y: int, width: int, height: int) -> bool:
+    """Is any part of this screen rectangle on a monitor that is connected now?"""
+    if not IS_WINDOWS:
+        return True
+    rect = wintypes.RECT(x, y, x + width, y + height)
+    return bool(user32.MonitorFromRect(ctypes.byref(rect), MONITOR_DEFAULTTONULL))
 
 
 class Embedder:

@@ -12,9 +12,9 @@ from dataclasses import dataclass, replace
 
 from ...core import ports
 
-SPEED_M_S = 5.0  # to start with; the scroll wheel changes it while flying
+SPEED_M_S = 5.0  # to start with; the scroll wheel changes it in Free camera
 MIN_SPEED_M_S, MAX_SPEED_M_S, WHEEL_STEP = 0.5, 100.0, 1.25  # one wheel notch: 25% faster or slower
-FAST_FACTOR = 4.0  # with Shift
+FAST_FACTOR = 4.0
 LOOK_DEG_PER_PX = 0.15
 PITCH_LIMIT_DEG = 89.0
 
