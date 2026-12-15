@@ -17,6 +17,7 @@ Or install it into a venv: `pip install -e launcher` gives you an `mrrsim` comma
 | Command | What it does |
 |---|---|
 | `mrrsim doctor` | read-only checks: Windows/RAM/GPU/disk, WSL distro + mirrored networking, podman, images, Unreal build, scene file, script, free ports |
+| `mrrsim doctor --device 192.168.4.30` | the checks of a hardware run: no script, and the firewall rules that let the devices connect, and whether each device is reached through a Private network |
 | `mrrsim images build [sitl\|script\|all]` | build the container images inside WSL (needs network) |
 | `mrrsim images list` | which images exist |
 | `mrrsim images test` | offline smoke test of each image: SITL starts, DroneKit/pymavlink and the Project AirSim client import |
@@ -37,6 +38,8 @@ Or install it into a venv: `pip install -e launcher` gives you an `mrrsim` comma
 | `mrrsim up --script my.py --keep` | a different script, leave the sim running afterwards |
 | `mrrsim wsl-config [--only-networking]` | write `networkingMode=mirrored` and the `[wsl]` memory / processor caps into `.wslconfig` (backup kept); `--only-networking` skips the caps |
 | `mrrsim up --no-script` | simulator only; connect your own tools to `tcp:127.0.0.1:5762` |
+| `mrrsim up --device 192.168.4.30 --device 192.168.4.31` | hardware in the loop: one vehicle per device on your network, no script; each device connects to its vehicle's MAVLink port at this PC's address and gets its vehicle's camera pictures (in the window: Run settings, **Fly with hardware**) |
+| `tools\hil_firewall.ps1 add` (as administrator) | the firewall rules hardware in the loop needs (Windows Defender and WSL's Hyper-V firewall, Private networks only); also `remove`, and `check` without admin rights. The installer's "Let devices on my network connect" task runs `add` |
 | `mrrsim up --dry-run` | print every container command instead of running it |
 
 `mrrsim run` and `mrrsim up` show Unreal inside a window of their own, as the GUI's Simulator panel does; closing it
@@ -88,6 +91,7 @@ Everything is in the `mrrsim` package (`launcher/mrrsim/`), grouped by what it i
 | `core/config.py` | `mrrsim.toml` loading; unknown keys are errors with a "did you mean" hint |
 | `core/paths.py` | where the config, user data, sessions and the repository live |
 | `core/ports.py` | the per-vehicle port scheme |
+| `core/hardware.py` | hardware in the loop: device addresses, this PC's address and networks, who is connected to which vehicle |
 | `core/inifile.py`, `core/log.py` | reading `.ini`/`.wslconfig` style files; logging |
 | `runtime/session.py` | the start/stop state machine, `down`, `status` |
 | `runtime/podman.py` | podman-in-WSL wrapper; labels containers so they can always be reaped; `--dry-run` support |

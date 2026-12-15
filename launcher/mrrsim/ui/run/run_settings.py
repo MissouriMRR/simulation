@@ -1,12 +1,14 @@
 """The Run settings panel: the selected script (its title, description and notes) and the options of a run.
 
 The toolbar's Run reads the options from here (run_controller.py); Run IARC reads the window size and the cameras box.
+With Fly with hardware ticked, devices on the network fly the vehicles instead of a script.
 """
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
 
+from ...core import hardware
 from ...designs import vehicle_design
 from ...userscripts import projects, scripts
 from ..common import colors
@@ -39,8 +41,8 @@ class RunSettings(ttk.Frame):
         vehicles_box.grid(row=0, column=0, sticky="ew", padx=(0, px(18)))
         ttk.Label(vehicles_box, text="Vehicles").pack(anchor="w")
         self.vehicles = tk.IntVar(value=1)
-        ttk.Spinbox(vehicles_box, from_=1, to=MAX_VEHICLES, width=8, textvariable=self.vehicles).pack(
-            anchor="w", fill="x", pady=(px(4), 0), ipady=px(3))
+        self.vehicles_box = ttk.Spinbox(vehicles_box, from_=1, to=MAX_VEHICLES, width=8, textvariable=self.vehicles)
+        self.vehicles_box.pack(anchor="w", fill="x", pady=(px(4), 0), ipady=px(3))
         window_box = ttk.Frame(options)
         window_box.grid(row=0, column=1, sticky="ew", padx=(px(18), 0))
         ttk.Label(window_box, text="Simulator window").pack(anchor="w")
@@ -59,16 +61,28 @@ class RunSettings(ttk.Frame):
         ttk.Label(args_box, text="Script arguments (optional, for example -s)").pack(anchor="w")
         self.script_args = tk.StringVar(value="")
         ttk.Entry(args_box, textvariable=self.script_args).pack(anchor="w", fill="x", pady=(px(4), 0), ipady=px(3))
+        hardware_box = ttk.Frame(options)
+        hardware_box.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(px(12), 0))
+        self.hardware = tk.BooleanVar(value=False)
+        ttk.Checkbutton(hardware_box, text="Fly with hardware: devices on your network fly the vehicles",
+                        variable=self.hardware, command=self._hardware_changed).pack(anchor="w")
+        ttk.Label(hardware_box, text="Device addresses (one per vehicle, separated by commas)").pack(
+            anchor="w", pady=(px(6), 0))
+        self.devices = tk.StringVar(value=hardware.load_devices())
+        self.devices_entry = ttk.Entry(hardware_box, textvariable=self.devices)
+        self.devices_entry.pack(anchor="w", fill="x", pady=(px(4), 0), ipady=px(3))
+        self.devices.trace_add("write", lambda *_a: self._follow_devices())
+        self._hardware_changed()
 
         self.cameras_off = tk.BooleanVar(value=False)
         self.show_sim = tk.BooleanVar(value=embed.available())
         checks = ttk.Frame(self)
         checks.grid(row=5, column=0, sticky="w", pady=(px(12), 0))
         ttk.Checkbutton(
-            checks, text="Turn the cameras off (faster on a weak graphics card)", variable=self.cameras_off
+            checks, text="Turn the cameras off", variable=self.cameras_off
         ).pack(anchor="w")
         self.show_sim_check = ttk.Checkbutton(
-            checks, text="Show the simulator inside this window (Simulator tab)", variable=self.show_sim
+            checks, text="Show the simulator inside this window", variable=self.show_sim
         )
         if embed.available():
             self.show_sim_check.pack(anchor="w", pady=(px(6), 0))
@@ -97,7 +111,8 @@ class RunSettings(ttk.Frame):
                          "This project uses the Project AirSim client (cameras and sensors).")
         if info.vehicles:
             notes.append(f"Written for {info.vehicles} vehicle(s).")
-            self.vehicles.set(min(info.vehicles, MAX_VEHICLES))
+            if not self.hardware.get():  # with hardware, the devices say how many
+                self.vehicles.set(min(info.vehicles, MAX_VEHICLES))
         if info.problem:
             notes.append(f"Warning: {info.problem}")
         self.title_label.configure(text=info.name)
@@ -105,6 +120,26 @@ class RunSettings(ttk.Frame):
         self.script_args.set(scripts.load_args(info.path))
         where = f"Project folder: {info.project}" if info.project else f"File: {info.path}"
         self.notes.configure(text="\n".join(notes + [where]))
+
+    # ------------------------------------------------------------------------------------ hardware in the loop
+    def _hardware_changed(self) -> None:
+        """Fly with hardware was ticked or unticked: the addresses are typed and the vehicles follow them, or the other
+        way round."""
+        on = self.hardware.get()
+        self.devices_entry.state(["!disabled"] if on else ["disabled"])
+        self.vehicles_box.state(["disabled"] if on else ["!disabled"])
+        self._follow_devices()
+
+    def _follow_devices(self) -> None:
+        """With Fly with hardware ticked, Vehicles is the number of addresses typed (while they can be read)."""
+        if not self.hardware.get():
+            return
+        try:
+            count = len(hardware.devices_from_text(self.devices.get()))
+        except hardware.DeviceError:
+            return
+        if count:
+            self.vehicles.set(min(count, MAX_VEHICLES))
 
     # ------------------------------------------------------------------------------------ vehicle designs
     def refresh_design_choices(self) -> None:

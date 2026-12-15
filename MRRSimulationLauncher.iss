@@ -76,6 +76,8 @@ WelcomeLabel2=This will install the S&T Multirotor Design Team Launcher on your 
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+; Hardware in the loop: firewall rules for the vehicles' MAVLink ports; asks for admin rights
+Name: "hilfirewall"; Description: "Let devices on my network connect to the simulator (hardware in the loop)"; Flags: unchecked
 
 [Files]
 Source: "{#LauncherDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
@@ -88,6 +90,7 @@ Source: "sim_config\*"; DestDir: "{app}\sim_config"; \
   Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "containers\*"; DestDir: "{app}\containers"; Excludes: "__pycache__,tests"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "Windows\*"; DestDir: "{app}\Windows"; Excludes: "*.log"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "tools\hil_firewall.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 ; The simulator's Linux environment (WSL distribution with podman and the simulator images). Setup
 ; imports it into WSL when the install finishes and then deletes it from the temp folder. It is
 ; already gzip-compressed, so Setup stores it as it is.
@@ -767,6 +770,29 @@ begin
     Log('Could not keep a copy of the previous settings file');
 end;
 
+// tools\hil_firewall.ps1 (hardware in the loop) with "add" or "remove", as administrator: Windows asks first.
+// Returns whether it ran and succeeded.
+function RunHilFirewall(const Action: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := ShellExec('runas', 'powershell.exe', '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\tools\hil_firewall.ps1') + '" ' + Action, '', SW_HIDE, ewWaitUntilTerminated,
+    ResultCode) and (ResultCode = 0);
+end;
+
+// Whether either firewall rule of hardware in the loop is there (checking needs no admin rights)
+function HilFirewallRulesExist: Boolean;
+var
+  OutFile: String;
+  Text: AnsiString;
+begin
+  OutFile := ExpandConstant('{tmp}\hil-firewall-check.txt');
+  Result := (RunProgram('powershell.exe', '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\tools\hil_firewall.ps1') + '" check', OutFile) = 0) and
+    LoadStringFromFile(OutFile, Text) and ((Pos('windows=yes', Text) > 0) or (Pos('wsl=yes', Text) > 0));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Name: String;
@@ -779,6 +805,9 @@ begin
   end;
   if CurStep <> ssPostInstall then
     Exit;
+  if WizardIsTaskSelected('hilfirewall') and not RunHilFirewall('add') then
+    SuppressibleMsgBox('The firewall rules that let devices on your network connect were not added.' + NL + NL +
+      '"{#AppName} Check" in the Start menu says how to add them later.', mbInformation, MB_OK, IDOK);
   Name := DistroName;
   Mirrored := EnsureMirrored;
   SetUpLinuxEnvironment(Name);
@@ -905,6 +934,11 @@ begin
     Ini := ExpandConstant('{app}\install.ini');
     if GetIniString('Install', 'DistroCreated', '0', Ini) = '1' then
       DistroToRemove := GetIniString('Install', 'DistroName', '', Ini);
+    // the script is deleted with the other files, so the rules go now
+    if HilFirewallRulesExist and not RunHilFirewall('remove') then
+      SuppressibleMsgBox('The firewall rules that let devices on your network connect to the simulator were not ' +
+        'removed. To remove them, run as administrator:' + NL + 'Remove-NetFirewallRule -Name MRRSimulator-HIL-MAVLink' +
+        NL + 'Remove-NetFirewallHyperVRule -Name MRRSimulator-HIL-MAVLink-WSL', mbInformation, MB_OK, IDOK);
   end;
 
   if CurUninstallStep = usPostUninstall then

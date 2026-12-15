@@ -10,7 +10,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 
-from ...core import paths
+from ...core import hardware, paths
 from ...userscripts import pipinstall, scripts
 from ..common.launcher_process import kill_unreal
 from ..common.values import value_line
@@ -20,6 +20,7 @@ from .commands import (
     MAX_VEHICLES,
     PROGRESS,
     STOPPED,
+    build_hardware_command,
     build_run_command,
     doctor_command,
     doctor_status,
@@ -48,8 +49,12 @@ class RunController:
 
     # ------------------------------------------------------------------------------------ running
     def run(self) -> None:
-        """Run: check the options, then start the selected script in the simulator."""
+        """Run: check the options, then start the selected script in the simulator (or, with Fly with hardware ticked,
+        the simulator for the devices)."""
         info, settings = self.app.scripts.selected(), self.app.run_settings
+        if settings.hardware.get():
+            self.run_hardware()
+            return
         if self.runner.running or info is None:
             return
         try:
@@ -75,6 +80,42 @@ class RunController:
                                     shown_here=self._shown_here())
         self._launch(command, f"--- running {info.name} with {count} vehicle(s)"
                      + (f" of the design \"{design}\"" if design else "") + " ---")
+
+    def _typed_devices(self) -> list[str] | None:
+        """The device addresses typed in Run settings, or None after saying what is wrong with them."""
+        try:
+            devices = hardware.devices_from_text(self.app.run_settings.devices.get())
+        except hardware.DeviceError as exc:
+            messagebox.showerror("MRRSimulator", f"Device addresses: {exc}.")
+            return None
+        if not devices:
+            messagebox.showerror("MRRSimulator", "Type the address of each device that flies a vehicle, for example "
+                                                 "192.168.4.30, under Fly with hardware.")
+            return None
+        if len(devices) > MAX_VEHICLES:
+            messagebox.showerror("MRRSimulator", f"At most {MAX_VEHICLES} devices: one flies each vehicle.")
+            return None
+        return devices
+
+    def run_hardware(self) -> None:
+        """Run with Fly with hardware ticked: the simulator with one vehicle per device typed in Run settings and no
+        script; each device connects to its vehicle over the network."""
+        settings = self.app.run_settings
+        if self.runner.running:
+            return
+        size = settings.resolution.get().strip()
+        if not self._size_ok(size):
+            return
+        devices = self._typed_devices()
+        if devices is None:
+            return
+        hardware.save_devices(settings.devices.get())
+        design = self.library.selected()  # None: the provided vehicle
+        command = build_hardware_command(self.cfg.source, devices, settings.cameras_off.get(), size or None,
+                                         design=design, shown_here=self._shown_here())
+        self._launch(command, f"--- flying {len(devices)} vehicle(s)"
+                     + (f" of the design \"{design}\"" if design else "")
+                     + " with the devices at " + ", ".join(devices) + " ---")
 
     def run_iarc(self) -> None:
         """Run IARC: the selected file as IARC-10's flight code, one IARC Drone per drone of drones_in_mission at the
@@ -135,12 +176,20 @@ class RunController:
         """Run doctor: check this computer and the project files, and the selected script's imports."""
         if self.runner.running:
             return
-        info = self.app.scripts.selected()
-        self.app.note("--- running doctor" + (f" for {info.name}" if info else "") + " ---")
+        if self.app.run_settings.hardware.get():
+            devices = self._typed_devices()
+            if devices is None:
+                return
+            self.app.note(f"--- running doctor for the devices at {', '.join(devices)} ---")
+            command = doctor_command(self.cfg.source, devices=devices)
+        else:
+            info = self.app.scripts.selected()
+            self.app.note("--- running doctor" + (f" for {info.name}" if info else "") + " ---")
+            command = doctor_command(self.cfg.source, info.path if info else None, info.project if info else None)
         self.utility = "doctor"
         self.doctor_summary = None
         self.set_running("Running doctor...")
-        self._start(doctor_command(self.cfg.source, info.path if info else None, info.project if info else None))
+        self._start(command)
 
     def install_package(self) -> None:
         """Ask for package names, then run `mrrsim pip install` (or `remove`) like the doctor: output below, no simulation."""

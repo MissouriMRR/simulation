@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from mrrsim.core import hardware
 from mrrsim.ui.run import run_controller as run_module
 from mrrsim.userscripts import scripts
 
@@ -285,6 +286,45 @@ class RunController(WindowTest):
         start.assert_not_called()
         self.app.runner.kill()
         self.pump(lambda: not self.app.runner.running, 10)
+
+
+    def hardware(self, addresses):
+        self.settings.hardware.set(True)
+        self.settings._hardware_changed()
+        self.settings.devices.set(addresses)
+
+    def test_run_with_hardware_flies_the_devices_without_a_script_and_remembers_them(self):
+        self.app.scripts.tree.selection_set(())  # no script needed
+        self.root.update()
+        self.hardware("192.168.4.30, 192.168.4.31")
+        started = []
+        with mock.patch.object(self.run, "_start", side_effect=started.append):
+            self.run.run()
+        command = started[0]
+        self.assertEqual(command[command.index("-c") + 2], "up")
+        self.assertEqual([command[i + 1] for i, word in enumerate(command) if word == "--device"],
+                         ["192.168.4.30", "192.168.4.31"])
+        self.assertIn("flying 2 vehicle(s) with the devices at 192.168.4.30, 192.168.4.31", self.text())
+        self.assertEqual(hardware.load_devices(), "192.168.4.30, 192.168.4.31")
+        self.run.set_idle("Ready")
+
+    def test_bad_or_missing_device_addresses_are_refused_with_a_message(self):
+        for typed, says in (("raspberrypi.local", "not an IPv4 address"), ("", "Type the address"),
+                            ("192.168.4.30 192.168.4.30", "given twice")):
+            self.hardware(typed)
+            with mock.patch.object(self.run, "_start") as start, \
+                    mock.patch.object(run_module.messagebox, "showerror") as error:
+                self.run.run()
+            start.assert_not_called()
+            self.assertIn(says, error.call_args.args[1], typed)
+
+    def test_the_doctor_with_hardware_checks_the_devices(self):
+        self.hardware("192.168.4.30")
+        with mock.patch.object(self.run, "_start") as start:
+            self.bar.check_button.invoke()
+        command = start.call_args.args[0]
+        self.assertEqual(command[command.index("doctor") + 1:command.index("--stop-file")], ["--device", "192.168.4.30"])
+        self.run.set_idle("Ready")
 
 
 if __name__ == "__main__":

@@ -40,6 +40,23 @@ class RunSettings(WindowTest):
         self.settings._design_chosen()
         self.assertEqual(self.app.library.selected(), "IARC Drone")
 
+    def test_fly_with_hardware_types_addresses_and_the_vehicles_follow_them(self):
+        self.assertIn("disabled", self.settings.devices_entry.state())
+        self.assertNotIn("disabled", self.settings.vehicles_box.state())
+        self.settings.hardware.set(True)
+        self.settings._hardware_changed()
+        self.assertNotIn("disabled", self.settings.devices_entry.state())
+        self.assertIn("disabled", self.settings.vehicles_box.state())
+        self.settings.devices.set("192.168.4.30, 192.168.4.31 192.168.4.32")
+        self.assertEqual(int(self.settings.vehicles.get()), 3)
+        self.settings.devices.set("192.168.4.30, raspberrypi")  # not readable yet: the count stays
+        self.assertEqual(int(self.settings.vehicles.get()), 3)
+        self.select("takeoff_land_all.py")  # written for 2, but the devices say how many
+        self.assertEqual(int(self.settings.vehicles.get()), 3)
+        self.settings.hardware.set(False)
+        self.settings._hardware_changed()
+        self.assertNotIn("disabled", self.settings.vehicles_box.state())
+
 
 if __name__ == "__main__":
     unittest.main()

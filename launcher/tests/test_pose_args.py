@@ -342,7 +342,7 @@ class CommandLine(Base):
                 "--dry-run", "--no-unreal", *extra]
         seen = {}
 
-        def fake_session(cfg, dry_run=False):
+        def fake_session(cfg, dry_run=False, devices=None):
             seen["args"], seen["scene"], seen["vehicles"] = list(cfg.scripts.args), cfg.scene.scene, cfg.sitl.vehicles
             seen["home"], seen["copy_env"] = cfg.sitl.home, dict(cfg.scripts.copy_env)
             return mock.Mock(up=mock.Mock(return_value=0))

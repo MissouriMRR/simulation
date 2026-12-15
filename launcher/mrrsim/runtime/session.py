@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..core import paths, ports
+from ..core import hardware, paths, ports
 from ..core.config import Config
 from ..core.log import LOG, attach_file, detach
 from ..userscripts import pipinstall
@@ -135,9 +135,12 @@ class Session:
     """One run of the simulator: starts the pieces in order (`up`) and shuts
     them down in the safe order (`down`)."""
 
-    def __init__(self, cfg: Config, *, dry_run: bool = False) -> None:
+    def __init__(
+        self, cfg: Config, *, dry_run: bool = False, devices: list[str] | None = None
+    ) -> None:
         self.cfg = cfg
         self.dry = dry_run
+        self.devices = devices or []  # hardware in the loop: vehicle i's device
         self.id = time.strftime("%Y%m%d-%H%M%S")
         self.dir = paths.session_dir(self.id)
         self.podman = Podman(cfg.wsl.distro, init=cfg.wsl.use_init, dry_run=dry_run)
@@ -336,6 +339,7 @@ class Session:
             scene=scene,
             script=script,
             podman=self.podman,
+            devices=self.devices,
         )
         for check in checks:
             if check.status != doctor.OK:
@@ -755,12 +759,18 @@ class Session:
             return
         hosts = ", ".join(vp.connect_string() for vp in self.vehicles)
         LOG.info("simulator is up. Vehicles: %s. Press Ctrl+C to stop.", hosts)
-        last_check = 0.0
+        if self.devices:
+            self._say_device_addresses()
+        connected: dict[int, set[str]] = {vp.index: set() for vp in self.vehicles}
+        last_check = last_watch = 0.0
         while True:
             time.sleep(1.0)
             if self.unreal is not None and not self.unreal.alive():
                 LOG.error("Unreal exited")
                 return
+            if self.devices and time.monotonic() - last_watch >= 2.0:
+                last_watch = time.monotonic()
+                connected = self._report_connections(connected)
             if time.monotonic() - last_check >= 5.0:
                 last_check = time.monotonic()
                 dead = [
@@ -771,6 +781,45 @@ class Session:
                 if dead:
                     LOG.error("SITL container(s) stopped: %s", ", ".join(dead))
                     return
+
+    def _say_device_addresses(self) -> None:
+        """Hardware in the loop: what each vehicle's device connects to, and
+        where its camera pictures go."""
+        streams = self.cfg.scene.camera_streams
+        for vp, device in zip(self.vehicles, self.devices):
+            pictures = "".join(
+                f"; pictures of {s['camera']} to {s['host']}:{s['port']}"
+                for s in streams
+                if s["vehicle"] == vp.index
+            )
+            LOG.info(
+                "vehicle %d: MAVLink %s%s",
+                vp.index,
+                vp.connect_string(hardware.pc_address_for(device)),
+                pictures,
+            )
+
+    def _report_connections(self, before: dict[int, set[str]]) -> dict[int, set[str]]:
+        """Say who connected to or left each vehicle's MAVLink port since
+        `before`, and return who is connected now. Windows does not see the
+        connections to WSL's ports, so they are read inside WSL (SITL runs
+        with the host's network)."""
+        result = wsl.run(
+            self.cfg.wsl.distro,
+            ["sh", "-c", "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null"],  # no tcp6 without IPv6
+            timeout=10,
+        )
+        if "local_address" not in result.stdout:  # WSL did not answer: no news
+            return before
+        now = hardware.mavlink_peers(
+            result.stdout, {vp.index: vp.dronekit for vp in self.vehicles}
+        )
+        for vehicle in sorted(now):
+            for address in sorted(now[vehicle] - before[vehicle]):
+                LOG.info("vehicle %d: %s connected", vehicle, address)
+            for address in sorted(before[vehicle] - now[vehicle]):
+                LOG.info("vehicle %d: %s disconnected", vehicle, address)
+        return now
 
     # === UTILITIES ============================================================
 

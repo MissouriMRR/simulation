@@ -81,7 +81,7 @@ class OnTheCommandLine(unittest.TestCase):
         cfg = config.load(paths.repo_root() / "config" / "mrrsim.toml")
         args = mock.Mock(
             script=None, vehicles=1, per_vehicle=False, copy_env=None, script_args='--x "oops', resolution=None,
-            fullscreen=False
+            fullscreen=False, device=None
         )
         with self.assertRaises(config.ConfigError):
             cli.cmd_up(cfg, args)

@@ -60,9 +60,25 @@ class RunCommand(unittest.TestCase):
                         commands.doctor_command(Path("c.toml")), commands.pip_command(Path("c.toml"), False, ["tqdm"]),
                         commands.pip_command(Path("c.toml"), True, ["tqdm"]),
                         commands.iarc_command(Path("c.toml"), Path("run.py"), DRONES, False, None, project=Path("p")),
-                        commands.doctor_command(Path("c.toml"), Path("p/run.py"), Path("p"))):
+                        commands.doctor_command(Path("c.toml"), Path("p/run.py"), Path("p")),
+                        commands.doctor_command(Path("c.toml"), devices=["192.168.4.30"]),
+                        commands.build_hardware_command(Path("c.toml"), ["192.168.4.30"], True, "960x540",
+                                                        design="Quad", shown_here=True)):
             args = parser.parse_args(command[1:])
             self.assertEqual(args.stop_file, self.stop, command)
+
+    def test_a_hardware_run_is_up_with_one_device_per_vehicle_and_no_script(self):
+        command = commands.build_hardware_command(Path("c.toml"), ["192.168.4.30", "192.168.4.31"], True, "960x540",
+                                                  design="Quad", shown_here=True)
+        args = cli.build_parser().parse_args(command[1:])
+        self.assertEqual((args.command, args.device, args.design, args.no_cameras, args.resolution, args.no_sim_window),
+                         ("up", ["192.168.4.30", "192.168.4.31"], "Quad", True, "960x540", True))
+        plain = commands.build_hardware_command(Path("c.toml"), ["192.168.4.30"], False, None)
+        self.assertEqual(plain, ["mrrsim", "-c", "c.toml", "up", "--stop-file", self.stop, "--device", "192.168.4.30"])
+
+    def test_the_doctor_of_a_hardware_run_checks_the_devices_instead_of_the_script(self):
+        self.assertEqual(commands.doctor_command(Path("c.toml"), Path("p/run.py"), Path("p"), devices=["192.168.4.30"]),
+                         ["mrrsim", "-c", "c.toml", "doctor", "--device", "192.168.4.30", "--stop-file", self.stop])
 
     def test_resolution_check(self):
         for good in ("960x540", "640X360", "1280x720", f"{config.MIN_PIXELS}x{config.MAX_PIXELS}"):

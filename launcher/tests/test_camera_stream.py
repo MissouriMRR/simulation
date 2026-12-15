@@ -227,6 +227,16 @@ class Wiring(unittest.TestCase):
         self.assertIn("DownCamera sends", said)
         self.assertIn("Front sends", said)
 
+    def test_in_a_hardware_run_each_vehicles_pictures_go_to_its_device(self):
+        self.library.create("Spy", design_with_stream(port=5620))
+        self.cfg.sitl.vehicles = 2
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli._prepare_scene(self.cfg, self.args(), devices=["192.168.4.30", "192.168.4.31"])
+        self.assertEqual([(s["vehicle"], s["host"], s["port"]) for s in self.cfg.scene.camera_streams],
+                         [(0, "192.168.4.30", 5620), (1, "192.168.4.31", 5620)])
+        self.assertIn("UDP port 5620 of each vehicle's device", out.getvalue())
+
     def test_the_robot_configs_the_simulator_reads_do_not_carry_the_setting(self):
         self.library.create("Spy", design_with_stream())
         self.cfg.sitl.vehicles = 2

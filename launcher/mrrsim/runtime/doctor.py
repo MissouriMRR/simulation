@@ -664,6 +664,76 @@ def _ports(cfg: Config, unreal: bool) -> Check:
     return Check("ports", OK, f"{len(wanted)} ports free")
 
 
+def _firewall(devices: list[str]) -> list[Check]:
+    """Hardware in the loop: the firewall rules that let the devices reach the
+    MAVLink ports (tools/hil_firewall.ps1), and that Windows reaches each device
+    through a Private network, the only kind the rules are for."""
+    script = paths.hil_firewall_script()
+    try:
+        out = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(script),
+                "check",
+                *devices,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [Check("firewall", WARN, f"could not check the firewall rules: {exc}")]
+    found = dict(
+        line.partition("=")[::2] for line in out.stdout.splitlines() if "=" in line
+    )
+    if out.returncode != 0 or "windows" not in found:
+        detail = (out.stderr.strip() or out.stdout.strip()).splitlines()
+        return [
+            Check(
+                "firewall",
+                WARN,
+                "could not check the firewall rules"
+                + (f": {detail[-1]}" if detail else ""),
+            )
+        ]
+    missing = [
+        name
+        for key, name in (("windows", "Windows Defender Firewall"), ("wsl", "WSL's Hyper-V firewall"))
+        if found.get(key) != "yes"
+    ]
+    checks = [
+        Check(
+            "firewall",
+            FAIL,
+            f"the devices cannot connect: no rule lets them through {' or '.join(missing)}",
+            f'as administrator, run: powershell -ExecutionPolicy Bypass -File "{script}" add  '
+            "(or reinstall MRRSimulator with \"Let devices on my network connect to the "
+            "simulator\" ticked)",
+        )
+        if missing
+        else Check("firewall", OK, "devices on Private networks may connect to the MAVLink ports")
+    ]
+    for device in devices:
+        category = found.get(f"network {device}", "unknown")
+        if category not in ("Private", "unknown"):
+            checks.append(
+                Check(
+                    "device network",
+                    WARN,
+                    f"{device} is reached through a {category} network: the firewall "
+                    "rules are for Private networks only",
+                    "in Windows Settings > Network & internet, open that network and "
+                    "set its network profile type to Private",
+                )
+            )
+    return checks
+
+
 # === RUNNING THE CHECKS =======================================================
 
 
@@ -674,12 +744,13 @@ def run_checks(
     scene: bool = True,
     script: bool = True,
     podman: Podman | None = None,
+    devices: list[str] = (),
 ) -> list[Check]:
     """Run every preflight check and return the results in report order.
     `unreal`, `scene` and `script` switch off the checks of the Unreal
     build, the scene and the script, for a run that does not need them.
     `podman` is a stand-in for the wrapper, which is otherwise made from
-    the settings."""
+    the settings. `devices` (hardware in the loop) adds the firewall checks."""
     checks = [_windows(cfg), _ram(), _gpu(), _disk()]
     wsl_checks, wsl_ready = _wsl(cfg)
     checks += wsl_checks
@@ -697,6 +768,8 @@ def run_checks(
         if any(c.name == "script image" and c.status == OK for c in checks):  # WSL answered and the image is built
             checks += _script_imports(cfg, podman)
     checks.append(_ports(cfg, unreal))
+    if devices:
+        checks += _firewall(list(devices))
     return checks
 
 

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import __version__
-from .core import config, paths
+from .core import config, hardware, paths
 from .core.log import setup
 from .designs import vehicle_design
 from .runtime import bundle, doctor, session, wsl
@@ -228,6 +228,46 @@ def _apply_script_and_vehicles(cfg: config.Config, args: argparse.Namespace) -> 
         print(f"each copy gets its own {name}: {', '.join(split)}")
 
 
+def _apply_devices(args: argparse.Namespace) -> list[str]:
+    """--device (hardware in the loop): the devices on the network that fly the
+    vehicles instead of a script, one per vehicle in order. Sets the vehicle
+    count and leaves the script out; warns about a device on none of this
+    computer's networks."""
+    if not getattr(args, "device", None):
+        return []
+    devices = hardware.parse_devices(args.device)
+    script_options = [
+        option
+        for option, given in (
+            ("--script", args.script),
+            ("--project", args.project),
+            ("--script-args", args.script_args),
+            ("--per-vehicle", args.per_vehicle),
+            ("--copy-env", args.copy_env),
+        )
+        if given
+    ]
+    if script_options:
+        raise config.ConfigError(
+            f"--device: the devices fly the vehicles instead of a script, so "
+            f"{', '.join(script_options)} cannot be used with it"
+        )
+    if args.vehicles is not None and args.vehicles != len(devices):
+        raise config.ConfigError(
+            f"--vehicles {args.vehicles} with {len(devices)} device(s): a device "
+            "flies each vehicle, so give one --device per vehicle"
+        )
+    args.vehicles, args.no_script = len(devices), True
+    networks = hardware.local_networks()
+    for device in devices:
+        if networks is not None and not hardware.on_networks(device, networks):
+            print(
+                f"warning: {device} is on none of this computer's networks: is "
+                "the device on the same network as this computer?"
+            )
+    return devices
+
+
 def _apply_script_arguments(
     cfg: config.Config, args: argparse.Namespace
 ) -> poseargs.Pose:
@@ -321,9 +361,11 @@ def _prepare_scene(
     args: argparse.Namespace,
     pose: poseargs.Pose | None = None,
     home: scenegen.Home | None = None,
+    devices: list[str] | None = None,
 ) -> None:
     """Pick or generate the scene that matches --vehicles, --no-cameras,
-    --design, the spawn pose and the home point (--home)."""
+    --design, the spawn pose and the home point (--home). With `devices`
+    (--device), each vehicle's camera pictures go to its device."""
     count, cameras = cfg.sitl.vehicles, not args.no_cameras
     pose = pose or None  # an empty pose is no pose
     if pose and args.scene:
@@ -381,12 +423,15 @@ def _prepare_scene(
         if cameras:
             cfg.scene.camera_streams = camerastream.streams(design[1], count)
             for stream in cfg.scene.camera_streams:
+                if devices:
+                    stream["host"] = devices[stream["vehicle"]]
                 if stream["vehicle"] != 0:  # said once per camera, not once per vehicle
                     continue
                 print(
                     f"camera {stream['camera']} sends its pictures to UDP "
-                    f"port {stream['port']} "
-                    f"(receive them with mrrsim_camera.CameraReceiver)"
+                    f"port {stream['port']}"
+                    + (" of each vehicle's device" if devices else "")
+                    + " (receive them with mrrsim_camera.CameraReceiver)"
                 )
         return
     if cameras and not pose and home is None and (
@@ -466,13 +511,14 @@ def cmd_up(cfg: config.Config, args: argparse.Namespace) -> int:
     """`mrrsim up` (and `run`): apply the options to the settings, prepare the
     scene, then start a Session that runs everything. Returns the session's exit
     code, or 2 when there is no script to run."""
+    devices = _apply_devices(args)
     _apply_script_and_vehicles(cfg, args)
     pose = _apply_script_arguments(cfg, args)
     home = _apply_home(cfg, args)
     sim_window = _sim_window_wanted(args)
     fullscreen = _apply_window_options(cfg, args, sim_window)
     cfg.validate()
-    _prepare_scene(cfg, args, pose, home)
+    _prepare_scene(cfg, args, pose, home, devices)
     want_script = not args.no_script
     if want_script and not cfg.scripts.main:
         print(
@@ -487,7 +533,7 @@ def cmd_up(cfg: config.Config, args: argparse.Namespace) -> int:
 
         window = SimWindow(cfg, fullscreen, on_close=_stop_like_ctrl_c)
         window.open()
-    sess = session.Session(cfg, dry_run=args.dry_run)
+    sess = session.Session(cfg, dry_run=args.dry_run, devices=devices)
     try:
         return sess.up(
             script=want_script,
@@ -531,9 +577,17 @@ def cmd_status(cfg: config.Config, args: argparse.Namespace) -> int:
 def cmd_doctor(cfg: config.Config, args: argparse.Namespace) -> int:
     """`mrrsim doctor`: check this machine and the project files, print the
     report, and return 1 if any check failed."""
+    devices = hardware.parse_devices(args.device or [])
+    if devices and args.script:
+        raise config.ConfigError(
+            "--device: the devices fly the vehicles instead of a script, so "
+            "--script cannot be used with it"
+        )
     if args.script:  # check this script (and its imports) instead of [scripts] main
         _override_script(cfg, args.script, args.project)
-    checks = doctor.run_checks(cfg)
+    if devices:
+        cfg.sitl.vehicles = len(devices)
+    checks = doctor.run_checks(cfg, script=not devices, devices=devices)
     print(doctor.format_report(checks))
     return 1 if any(c.status == doctor.FAIL for c in checks) else 0
 
@@ -910,6 +964,16 @@ def _add_up_options(up: argparse.ArgumentParser, *, is_up: bool) -> None:
             action="store_true",
             help="start the simulator only; Ctrl+C stops it",
         )
+        up.add_argument(
+            "--device",
+            action="append",
+            metavar="ADDRESS",
+            help="hardware in the loop: the device at this IPv4 address (a "
+            "Raspberry Pi running the drone's code, for example) flies a "
+            "vehicle instead of a script: it connects to the vehicle's MAVLink "
+            "port at this computer's address and gets its camera pictures. "
+            "Once per vehicle; no script runs.",
+        )
         up.set_defaults(func=cmd_up)
     up.add_argument(
         "--project",
@@ -1003,6 +1067,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--project",
         metavar="DIR",
         help="with --script: the script is part of this project folder",
+    )
+    doctor_cmd.add_argument(
+        "--device",
+        action="append",
+        metavar="ADDRESS",
+        help="check for a hardware run with the device at this IPv4 address "
+        "(once per vehicle, as `up --device`): no script, and the firewall "
+        "rules that let the devices connect",
     )
     doctor_cmd.add_argument(
         "--stop-file", help=argparse.SUPPRESS

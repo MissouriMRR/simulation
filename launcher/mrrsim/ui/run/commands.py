@@ -81,6 +81,26 @@ def build_run_command(
 Drone = tuple[int, str, int]  # a drone of mission_config.json: its id, IP and TCP port
 
 
+def build_hardware_command(
+    config_file: Path, devices: list[str], cameras_off: bool, resolution: str | None, design: str | None = None,
+    shown_here: bool = False,
+) -> list[str]:
+    """The command of a hardware run (Fly with hardware): `mrrsim up --device A --device B ...`, one device on the
+    network per vehicle and no script, with the window options of Run settings."""
+    command = _launcher(config_file, "up")
+    for device in devices:
+        command += ["--device", device]
+    if shown_here:
+        command.append("--no-sim-window")
+    if design:
+        command += ["--design", design]
+    if cameras_off:
+        command.append("--no-cameras")
+    if resolution:
+        command += ["--resolution", resolution]
+    return command
+
+
 def iarc_drones(project: Path | None) -> list[Drone]:
     """The drones of drones_in_mission in the project's mission_config.json, with their drone_info IP and port, by id."""
     if project is None:
@@ -137,9 +157,13 @@ def iarc_ports_problem(drones: list[Drone]) -> str | None:
             f"In use: {taken}.\nClose that program (or end the earlier run) and try again.")
 
 
-def doctor_command(config_file: Path, script: Path | None = None, project: Path | None = None) -> list[str]:
+def doctor_command(config_file: Path, script: Path | None = None, project: Path | None = None,
+                   devices: list[str] | None = None) -> list[str]:
     """The command of the Run doctor button; with the selected `script` (and its `project`), doctor checks that one,
-    its imports included."""
+    its imports included. With `devices` (Fly with hardware), it checks a hardware run instead: no script, and the
+    firewall."""
+    if devices:
+        return _launcher(config_file, "doctor", *[a for d in devices for a in ("--device", d)])
     extra = ["--script", str(script)] if script else []
     if script and project:
         extra += ["--project", str(project)]

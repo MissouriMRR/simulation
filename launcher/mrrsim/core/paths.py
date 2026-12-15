@@ -33,6 +33,13 @@ def containers_dir() -> Path:
     return _app_dir() / "containers"
 
 
+def hil_firewall_script() -> Path:
+    """The script that adds, removes and checks the firewall rules of hardware
+    in the loop: `tools` next to the exe when installed, else in the
+    repository."""
+    return _app_dir() / "tools" / "hil_firewall.ps1"
+
+
 def app_icon() -> Path:
     """The program's icon (a Windows .ico): `assets` next to the exe when
     installed, else in the repository."""

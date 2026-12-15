@@ -41,6 +41,8 @@ def paint(root: tk.Tk, style: ttk.Style) -> None:
         style.map(name, fieldbackground=[("readonly", field), ("disabled", window)], foreground=[("disabled", disabled)],
                   background=[("active", hover), ("pressed", pressed)], selectbackground=[("focus", selection)],
                   selectforeground=[("focus", on_selection)])
+    # clam keeps a spinbox's field at its own height, which leaves a bar of the widget under it when it is made taller
+    style.layout("TSpinbox", [("Spinbox.field", {"sticky": "nswe", "children": style.layout("TSpinbox")[0][1]["children"]})])
     style.configure("Treeview", background=field, fieldbackground=field, foreground=text, bordercolor=border)
     style.map("Treeview", background=[("selected", selection)], foreground=[("selected", on_selection)])
     style.configure("Treeview.Heading", background=button, foreground=text)
